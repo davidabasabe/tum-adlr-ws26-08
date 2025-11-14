@@ -13,10 +13,13 @@ task = ml1.train_tasks[0]
 env.set_task(task)
 # Wrap with TimeLimit AFTER creating the env
 env = gym.wrappers.TimeLimit(env, max_episode_steps=20)
+print(env.action_space)
+print(env.observation_space)
+print(env.observation_space.shape[0])
 
 # --- Run simulation ---
 obs, info = env.reset()
-for i in range(1000):
+for i in range(10):
     action = env.action_space.sample()
     obs, reward, done, truncated, info = env.step(action)
     env.render()  # Pop-up window shows simulation

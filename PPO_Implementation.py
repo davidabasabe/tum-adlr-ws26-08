@@ -28,15 +28,15 @@ class PPO():
         self.policy = initial_policy
 
 
-    # TODO: think about stopping criterion (probably its better to be able to give one than only regulating via iterations)
+    # TODO: think about stopping criterion (probably its better to be able to give one than only regulating via max_iterations)
     
     def train(self):
         for iteration in range(self.iterations):
             advantage_estimates = []
             for actor in range(self.num_actors):
-                trajectory = run_policy_in_env(self.policy, self.env, self.horizon)
+                trajectory = self.run_policy_in_env(self.policy, self.env, self.horizon)
                 advantage_estimates_of_actor = advantage_estimates(trajectory)
-            update_policy(self.policy, self.optimization_epochs, self.mini_batch_size, self.adam_stepsize) #This corresponds to optimize surrogate... -> theta_old <- theta #TODO for later: do we need to be able to give loss as argument?
+            self.update_policy(self.policy, self.optimization_epochs, self.mini_batch_size, self.adam_stepsize) #This corresponds to optimize surrogate... -> theta_old <- theta #TODO for later: do we need to be able to give loss as argument?
 
 
     def run_policy_in_env(policy, environment,  adam_stepsize):
