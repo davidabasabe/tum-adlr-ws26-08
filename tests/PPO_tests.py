@@ -7,6 +7,7 @@ import os
 # Add parent folder (project/) to Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from PolicyNetwork import PolicyNetwork
+from PPO_Implementation import PPO
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -17,18 +18,28 @@ import torch.nn.functional as F
 
 # --- Setup ML1 benchmark ---
 ml1 = metaworld.ML1('pick-place-v3')
-env = ml1.train_classes['pick-place-v3'](render_mode='human')
+env = ml1.train_classes['pick-place-v3'](render_mode=None)
 # Pick a task and set it
 task = ml1.train_tasks[0]
 env.set_task(task)
 # Wrap with TimeLimit AFTER creating the env
 env = gym.wrappers.TimeLimit(env, max_episode_steps=20)
+obs, info = env.reset()
+
+
+
 
 # create the policy network
 observation_space = env.observation_space
-action_space = env.action_space
-obs_dim = observation_space.shape[0]  # number of features
+obs_dim = observation_space.shape[0]
+print("obs_dim:")
 print(obs_dim)
+action_space = env.action_space
+action_dim = action_space.shape[0]
+print("action dim:")
+print(action_dim)
+print(action_space)
+
 hidden_dim = 32
 hidden_layers = [
     nn.Linear(obs_dim, hidden_dim),
@@ -41,3 +52,13 @@ policy = PolicyNetwork(
     action_space=action_space,
     hidden_layers=hidden_layers
 )
+
+action, logprob = policy.sample_probabilistic_action(obs)
+print("action:")
+print(action)
+observation, reward, terminated, truncated, info = env.step(action)
+
+
+# instantiate PPO
+# TODO: continue here
+

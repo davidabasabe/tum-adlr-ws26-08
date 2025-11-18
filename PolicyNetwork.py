@@ -3,6 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.distributions import Normal
 import gymnasium as gym
+import numpy as np
 
 class PolicyNetwork(nn.Module):
     """
@@ -90,12 +91,13 @@ class PolicyNetwork(nn.Module):
             state (np.ndarray or torch.Tensor): Observation/state from the environment.
 
         Returns:
-            tuple(torch.Tensor, torch.Tensor):
+            tuple(numpy.array, torch.Tensor):
                 - action: sampled action tensor
                 - log_prob: log probability of the sampled action
         """
         if not torch.is_tensor(state):
-            state = torch.tensor(state, dtype=torch.float32)
+            state = np.array(state, dtype=np.float32)  # combine into one NumPy array
+            state = torch.from_numpy(state) 
 
         if self.action_type == "continuous":
             mean, std = self.forward(state)
@@ -103,6 +105,9 @@ class PolicyNetwork(nn.Module):
             action = dist.sample()
             log_prob = dist.log_prob(action).sum(dim=-1)
             action = torch.clamp(action, self.action_lowerbounds, self.action_upperbounds)
+            # convert to NumPy for env.step()
+            action = action.detach().cpu().numpy()
+
         else:
             probs = self.forward(state)
             dist = torch.distributions.Categorical(probs)

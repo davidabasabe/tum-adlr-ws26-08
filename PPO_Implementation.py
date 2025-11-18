@@ -9,7 +9,7 @@ import PolicyNetwork
 class PPO():
     def __init__(
             self,
-            env,
+            env: gym.Env,
             horizon,
             adam_stepsize,  
             iterations, 
@@ -41,12 +41,14 @@ class PPO():
 
             #TODO: Can we run actors in parallel?
             #TODO: What about the horizon? It seems pretty critical to make it a very high value
-    def run_policy_in_env(environment_name,  horizon, num_actors):
-    # Apparently ML1 was not made for vectorized environments -> We will do this here as a for loop (TODO: Optimize it later maybe)
+    
+    def run_policy_in_env(self, horizon):
+    # num_actors is encoded in the environment already
+        obs, _ = self.env.reset()
         trajectories = []
-        env = gym.vector.make(environment_name, num_envs=num_actors)
         for t in range(horizon):
-            actions = [self.policy.]
+            action = self.policy.sample_probabilistic_action(obs)
+            print(self.env.step(action).shape)
 
 
 
