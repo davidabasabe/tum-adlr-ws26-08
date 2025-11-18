@@ -5,9 +5,20 @@ from torch.distributions import Normal
 import gymnasium as gym
 
 class PolicyNetwork(nn.Module):
+    """
+    Policy network, supporting both continuous (Box) and discrete (Discrete) action spaces.
+
+    Args:
+        observation_space (gym.Space): Observation space of the environment.
+        action_space (gym.Space): Action space of the environment.
+        hidden_layers (list[nn.Module]): List of nn.Module objects representing hidden layers.
+            - The first hidden layer must have `in_features` equal to the observation size (`obs_size`).
+            - The last hidden layer must have `out_features` but does not have to be equal to action sizes. This is done by the init because of continuous vs. discrete actions
+            - Make sure that the intermediate layers have matching dimensions
+    """
     def __init__(self,
                  observation_space,
-                 action_space,
+                 action_space: gym.spaces,
                  hidden_layers
     ):
         super().__init__()
@@ -54,6 +65,10 @@ class PolicyNetwork(nn.Module):
             self.action_logits = nn.Linear(last_out_features, self.action_size)
     
     def forward(self, obs):
+        """
+        Forward pass through the network. Primarily used as a subroutine of
+        `sample_probabilistic_action` and `get_deterministic_argmax_action`. --> use these for getting an action
+        """
         x = self.hidden_net(obs)
         if self.action_type == "continuous":
             mean = self.action_mean(x)
@@ -65,6 +80,20 @@ class PolicyNetwork(nn.Module):
             return probs
         
     def sample_probabilistic_action(self, state):
+        """
+        Samples an action from the policy distribution and computes its log probability.
+
+        - Continuous: samples from a multivariate Gaussian defined by (mean, std).
+        - Discrete: samples from a categorical distribution defined by action probabilities.
+
+        Args:
+            state (np.ndarray or torch.Tensor): Observation/state from the environment.
+
+        Returns:
+            tuple(torch.Tensor, torch.Tensor):
+                - action: sampled action tensor
+                - log_prob: log probability of the sampled action
+        """
         if not torch.is_tensor(state):
             state = torch.tensor(state, dtype=torch.float32)
 
@@ -82,15 +111,27 @@ class PolicyNetwork(nn.Module):
 
         return action, log_prob
     
-    def get_deterministic_argmax_action(self, state):
-        if not torch.is_tensor(state):
-            state = torch.tensor(state, dtype=torch.float32)
+    def get_deterministic_argmax_action(self, observation):
+        """
+        Returns the argmax action (for evaluation)
+
+        - Continuous: returns the mean of the Gaussian policy, clamped to action bounds.
+        - Discrete: returns the action with highest probability (argmax).
+
+        Args:
+            state (np.ndarray or torch.Tensor): Observation/state from the environment.
+
+        Returns:
+            torch.Tensor: Deterministic action tensor
+        """
+        if not torch.is_tensor(observation):
+            observation = torch.tensor(observation, dtype=torch.float32)
 
         if self.action_type == "continuous":
-            mean, _ = self.forward(state)
+            mean, _ = self.forward(observation)
             return torch.clamp(mean, self.action_lowerbounds, self.action_upperbounds)
         else:
-            probs = self.forward(state)
+            probs = self.forward(observation)
             return torch.argmax(probs, dim=-1)
 
         

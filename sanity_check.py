@@ -16,7 +16,8 @@ env = gym.wrappers.TimeLimit(env, max_episode_steps=20)
 print(env.action_space)
 print(env.observation_space)
 print(env.observation_space.shape[0])
-
+print("max steps:")
+print(env._max_episode_steps) 
 # --- Run simulation ---
 obs, info = env.reset()
 for i in range(10):

@@ -1,0 +1,43 @@
+# import mujoco
+import gymnasium as gym
+import metaworld
+from gymnasium.vector import SyncVectorEnv
+import sys
+import os
+# Add parent folder (project/) to Python path
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from PolicyNetwork import PolicyNetwork
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+# Test 1
+# create the environment
+
+# --- Setup ML1 benchmark ---
+ml1 = metaworld.ML1('pick-place-v3')
+env = ml1.train_classes['pick-place-v3'](render_mode='human')
+# Pick a task and set it
+task = ml1.train_tasks[0]
+env.set_task(task)
+# Wrap with TimeLimit AFTER creating the env
+env = gym.wrappers.TimeLimit(env, max_episode_steps=20)
+
+# create the policy network
+observation_space = env.observation_space
+action_space = env.action_space
+obs_dim = observation_space.shape[0]  # number of features
+print(obs_dim)
+hidden_dim = 32
+hidden_layers = [
+    nn.Linear(obs_dim, hidden_dim),
+    nn.ReLU(),
+    nn.Linear(hidden_dim, hidden_dim)
+]
+
+policy = PolicyNetwork(
+    observation_space=observation_space,
+    action_space=action_space,
+    hidden_layers=hidden_layers
+)
