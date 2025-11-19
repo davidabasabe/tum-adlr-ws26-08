@@ -101,12 +101,19 @@ class PolicyNetwork(nn.Module):
 
         if self.action_type == "continuous":
             mean, std = self.forward(state)
+            print("mean returned by policy network:")
+            print(mean)
             dist = Normal(mean, std)
             action = dist.sample()
+            print("sampled action:")
+            print(action)
             log_prob = dist.log_prob(action).sum(dim=-1)
             action = torch.clamp(action, self.action_lowerbounds, self.action_upperbounds)
+            
             # convert to NumPy for env.step()
             action = action.detach().cpu().numpy()
+            print("action after being converted to numpy array:")
+            print(action)
 
         else:
             probs = self.forward(state)

@@ -10,22 +10,16 @@ class PPO():
     def __init__(
             self,
             env: gym.Env,
-            horizon,
-            adam_stepsize,  
-            iterations, 
-            stopping_criterion, 
-            mini_batch_size, 
-            optimization_epochs,
-            initial_policy : PolicyNetwork):
+            initial_policy : PolicyNetwork,
+            optimizer_args: dict
+            ):
         self.env = env
-        self.horizon = horizon
-        self.adam_stepsize = adam_stepsize
-        self.iterations = iterations
-        self.stopping_criterion = stopping_criterion
-        self.mini_batch_size = mini_batch_size
-        self.optimization_epochs = optimization_epochs
-        self.optimizer = optim.Adam(self.policy.parameters(), lr=self.adam_stepsize)
         self.policy : PolicyNetwork = initial_policy
+        self.adam_stepsize = optimizer_args.get("adam_stepsize", 3e-4)
+        self.mini_batch_size = optimizer_args.get("mini_batch_size", 64) # TODO: implement logic for when actors*horizon < batch_size
+        self.optimization_epochs = optimizer_args.get("optimization_epochs", 64) 
+        self.optimizer = optim.Adam(self.policy.parameters(), lr=self.adam_stepsize)
+        
 
 
     # TODO: think about stopping criterion (probably its better to be able to give one than only regulating via max_iterations)
@@ -47,8 +41,16 @@ class PPO():
         obs, _ = self.env.reset()
         trajectories = []
         for t in range(horizon):
-            action = self.policy.sample_probabilistic_action(obs)
-            print(self.env.step(action).shape)
+            action, _ = self.policy.sample_probabilistic_action(obs)
+            print("action in PPO_impl:")
+            print(action)
+            next_obs, reward, terminated, truncated, info = self.env.step(action)
+            trajectories.append((obs, reward, action, next_obs))
+            if (terminated):
+                break
+            obs = next_obs
+        return trajectories
+
 
 
 

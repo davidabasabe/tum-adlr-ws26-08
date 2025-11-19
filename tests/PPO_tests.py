@@ -32,13 +32,13 @@ obs, info = env.reset()
 # create the policy network
 observation_space = env.observation_space
 obs_dim = observation_space.shape[0]
-print("obs_dim:")
-print(obs_dim)
+#print("obs_dim:")
+#print(obs_dim)
 action_space = env.action_space
 action_dim = action_space.shape[0]
-print("action dim:")
-print(action_dim)
-print(action_space)
+#print("action dim:")
+#print(action_dim)
+#print(action_space)
 
 hidden_dim = 32
 hidden_layers = [
@@ -54,11 +54,21 @@ policy = PolicyNetwork(
 )
 
 action, logprob = policy.sample_probabilistic_action(obs)
-print("action:")
-print(action)
+##print("action:")
+#print(action)
 observation, reward, terminated, truncated, info = env.step(action)
 
 
 # instantiate PPO
-# TODO: continue here
+iterations = 100
+horizon = 10
+optimizer_args = {}
+learner = PPO(env, policy, optimizer_args)
+#print("PPO intialization worked")
+
+trajectories = learner.run_policy_in_env(horizon)
+#print("PPO.run_policy_in_env_worked")
+#print(trajectories)
+
+
 
