@@ -7,6 +7,7 @@ import os
 # Add parent folder (project/) to Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from PolicyNetwork import PolicyNetwork
+from ValueNetwork import ValueNetwork
 from PPO_Implementation import PPO
 import torch
 import torch.nn as nn
@@ -70,5 +71,17 @@ trajectories = learner.run_policy_in_env(horizon)
 #print("PPO.run_policy_in_env_worked")
 #print(trajectories)
 
+# create Value Network
+v_hidden_layers = [
+    nn.Linear(obs_dim, hidden_dim),
+    nn.ReLU(),
+    nn.Linear(hidden_dim, hidden_dim)
+]
+Value_function = ValueNetwork(observation_space=observation_space, hidden_layers=v_hidden_layers)
+print("Value Network Initializaion worked")
+
+value = Value_function.forward(obs)
+print("first received value:")
+print(value)
 
 
