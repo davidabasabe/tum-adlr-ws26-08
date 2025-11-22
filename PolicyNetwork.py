@@ -24,7 +24,7 @@ class PolicyNetwork(nn.Module):
     ):
         super().__init__()
 
-        # Inputsize <- depends on action_space
+        # Inputsize <- depends on observation_space
         self.obs_size = observation_space.shape[0]
 
         if isinstance(action_space, gym.spaces.Box):
@@ -95,25 +95,26 @@ class PolicyNetwork(nn.Module):
                 - action: sampled action tensor
                 - log_prob: log probability of the sampled action
         """
+        obs_size = self.obs_size
         if not torch.is_tensor(state):
             state = np.array(state, dtype=np.float32)  # combine into one NumPy array
             state = torch.from_numpy(state) 
 
         if self.action_type == "continuous":
             mean, std = self.forward(state)
-            print("mean returned by policy network:")
-            print(mean)
+            #print("mean returned by policy network:")
+            #print(mean)
             dist = Normal(mean, std)
             action = dist.sample()
-            print("sampled action:")
-            print(action)
+            #print("sampled action:")
+            #print(action)
             log_prob = dist.log_prob(action).sum(dim=-1)
             action = torch.clamp(action, self.action_lowerbounds, self.action_upperbounds)
             
             # convert to NumPy for env.step()
             action = action.detach().cpu().numpy()
-            print("action after being converted to numpy array:")
-            print(action)
+            #print("action after being converted to numpy array:")
+            #print(action)
 
         else:
             probs = self.forward(state)
