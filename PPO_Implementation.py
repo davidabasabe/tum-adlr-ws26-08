@@ -94,8 +94,48 @@ class PPO():
         return advantages
 
 
-    def update_policy(self, advantages, log_probs_theta: torch.Tensor):
-        return 42
+    def update_policy(self, trajectories, advantages, old_log_probs: torch.Tensor, clip_epsilon=0.2):
+        actions = torch.from_numpy(np.stack([tr[2] for tr in trajectories])).float()
+        observations = torch.from_numpy(np.stack([tr[0] for tr in trajectories])).float()
+        # slice trajectories into batches
+        T = len(trajectories)
+        indices = torch.randperm(T)
+
+        # optimization loops
+        for epoch in self.optimization_epochs:
+            # iteration over batches
+            for start in range(0, T, self.mini_batch_size):
+                end = start + self.mini_batch_size
+                mb_idx = indices[start:end] 
+
+                # create the batch parts
+                obs_mb         = observations[mb_idx]
+                actions_mb     = actions[mb_idx]
+                old_logp_mb    = old_log_probs[mb_idx]
+                advantages_mb  = advantages[mb_idx]
+                # compute the actions logprobs under current parameters
+                new_logp_mb = self.policy.get_log_prob(obs_mb, actions_mb)
+
+                # compute ratio = exp(old_logprob-current log_prob)
+                ratio = torch.exp(old_logp_mb-new_logp_mb)
+
+                # compute unclipped objective
+                unclipped_obj = ratio * advantages_mb
+                
+                # compute clipped objective
+                clipped_obj   = torch.clamp(ratio, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * advantages_mb
+
+                # take minimum of them
+                objective_array = torch.min(unclipped_obj. clipped_obj)
+
+                # compute loss ('-' is because we want to maximize but we give it as minimization problem to optimizer)
+                policy_loss = -objective_array.mean()
+                
+                # compute gradient and call optimizer step
+                self.optimizer.zero_grad()
+                policy_loss.backward()
+                self.optimizer.step()
+
         
 
         
