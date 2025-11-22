@@ -80,7 +80,7 @@ optimizer_args = {}
 learner = PPO(env, policy, Value_function, optimizer_args)
 ##print("PPO intialization worked")
 
-trajectories = learner.run_policy_in_env(horizon)
+trajectories, log_probs = learner.run_policy_in_env(horizon)
 #print("PPO.run_policy_in_env_worked")
 #print(trajectories)
 

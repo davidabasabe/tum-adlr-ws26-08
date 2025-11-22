@@ -95,7 +95,6 @@ class PolicyNetwork(nn.Module):
                 - action: sampled action tensor
                 - log_prob: log probability of the sampled action
         """
-        obs_size = self.obs_size
         if not torch.is_tensor(state):
             state = np.array(state, dtype=np.float32)  # combine into one NumPy array
             state = torch.from_numpy(state) 
@@ -123,6 +122,24 @@ class PolicyNetwork(nn.Module):
             log_prob = dist.log_prob(action)
 
         return action, log_prob
+    
+    def get_log_prob(self, state, action):
+        if not torch.is_tensor(state):
+            state = np.array(state, dtype=np.float32)  # combine into one NumPy array
+            state = torch.from_numpy(state) 
+
+        if self.action_type == "continuous":
+            mean, std = self.forward(state)
+            dist = Normal(mean, std)
+            log_prob = dist.log_prob(action).sum(dim=-1)
+
+        else:
+            probs = self.forward(state)
+            dist = torch.distributions.Categorical(probs)
+            log_prob = dist.log_prob(action)
+
+        return log_prob
+
     
     def get_deterministic_argmax_action(self, observation):
         """
