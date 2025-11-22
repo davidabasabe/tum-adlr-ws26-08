@@ -89,3 +89,6 @@ gae_lambda = 0.9
 advantages = learner.advantage_estimates(trajectories, gamma, gae_lambda)
 print("computing advantages estimates worked. Advantages are: "+str(advantages))
 
+learner.update_policy(trajectories, advantages, log_probs)
+print("update policy worked")
+

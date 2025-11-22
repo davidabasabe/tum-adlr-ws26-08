@@ -63,6 +63,7 @@ class PPO():
             if (terminated):
                 break
             obs = next_obs
+        log_probs = torch.stack(log_probs, dim=0)
         return trajectories, log_probs
 
 
@@ -102,7 +103,7 @@ class PPO():
         indices = torch.randperm(T)
 
         # optimization loops
-        for epoch in self.optimization_epochs:
+        for epoch in range(self.optimization_epochs):
             # iteration over batches
             for start in range(0, T, self.mini_batch_size):
                 end = start + self.mini_batch_size
@@ -110,7 +111,10 @@ class PPO():
 
                 # create the batch parts
                 obs_mb         = observations[mb_idx]
+                
                 actions_mb     = actions[mb_idx]
+                print("shape of actions: "+str(actions.shape))
+                print("shape of old_logp: "+str(old_log_probs.shape))
                 old_logp_mb    = old_log_probs[mb_idx]
                 advantages_mb  = advantages[mb_idx]
                 # compute the actions logprobs under current parameters
@@ -126,7 +130,7 @@ class PPO():
                 clipped_obj   = torch.clamp(ratio, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * advantages_mb
 
                 # take minimum of them
-                objective_array = torch.min(unclipped_obj. clipped_obj)
+                objective_array = torch.min(unclipped_obj, clipped_obj)
 
                 # compute loss ('-' is because we want to maximize but we give it as minimization problem to optimizer)
                 policy_loss = -objective_array.mean()
