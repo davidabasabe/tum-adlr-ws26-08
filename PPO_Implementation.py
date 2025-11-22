@@ -22,11 +22,12 @@ class PPO():
         self.mini_batch_size = optimizer_args.get("mini_batch_size", 64) # TODO: implement logic for when actors*horizon < batch_size
         self.optimization_epochs = optimizer_args.get("optimization_epochs", 64) 
         self.optimizer = optim.Adam(self.policy.parameters(), lr=self.adam_stepsize)
+        self.value_optimizer = optim.Adam(self.value_function.parameters(), lr=self.adam_stepsize) # Initially separate into a different optimiser that for now uses the same parameter values as the policy one
         # TODO: unterscheidung zwischen optimizer args für policy opt und value opt
         
 
 
-    # TODO: think about stopping criterion (probably its better to be able to give one than only regulating via max_iterations)
+    # TODO: think about stopping criterion (probably its better to be able to give one than only regulating via max_iterations) -> from paper: If the mean KL-divergence of the new policy from the old grows beyond a threshold, we stop taking gradient steps.
     
     def train(self, gamma, gae_lambda, iterations):
         for iteration in range(iterations):
@@ -139,6 +140,60 @@ class PPO():
                 self.optimizer.zero_grad()
                 policy_loss.backward()
                 self.optimizer.step()
+
+    def update_value_network(self, trajectories, gamma):
+
+        # Define MSE Loss for regression used in Value Function Network
+        value_loss_function = nn.MSELoss()
+        n_trajectories = len(trajectories)
+
+        # Optimization loop
+        for epoch in range(self.optimization_epochs):
+            
+            # Shuffle trajectory order
+            traj_indices = torch.randperm(n_trajectories).tolist()
+
+            # Process trajectories in batches
+            for start_idx in range(0, n_trajectories, batch_size):
+                end_idx = min(start_idx + batch_size, n_trajectories)
+                batch_traj_indices = traj_indices[start_idx:end_idx]
+
+                batch_obs_list = []
+                batch_returns_list = []
+
+                # Process each trajectory in the batch
+                for idx in batch_traj_indices:
+                    trajectory = trajectories[idx]
+
+                    # Extract observations and rewards for this trajectory
+                    traj_rewards = torch.tensor([step[1] for step in trajectory], dtype=torch.float32).view(-1, 1)
+                    traj_obs = torch.from_numpy(np.stack([step[0] for step in trajectory])).float()
+
+                    # Calculate discounted rewards (returns) for this trajectory
+                    discounted_rewards = torch.zeros_like(traj_rewards)
+                    current_discounted_reward = 0.0
+
+                    for t in reversed(range(traj_rewards.shape[0])):
+                        current_discounted_reward = traj_rewards[t] + gamma * current_discounted_reward
+                        discounted_rewards[t] = current_discounted_reward
+
+                    batch_obs_list.append(traj_obs)
+                    batch_returns_list.append(discounted_rewards)
+
+                # Concatenate all trajectories in this batch
+                batch_obs = torch.cat(batch_obs_list, dim=0)
+                batch_returns = torch.cat(batch_returns_list, dim=0)
+
+                # Predict values for current network parameters
+                predicted_values = self.value_function(batch_obs)
+
+                # Calculate loss
+                value_loss = value_loss_function(predicted_values, batch_returns.detach())
+
+                # Backpropagation
+                self.value_optimizer.zero_grad()
+                value_loss.backward()
+                self.value_optimizer.step()
 
         
 
