@@ -24,7 +24,7 @@ class PPO():
         self.value_function :ValueNetwork = value_function
         self.adam_stepsize = optimizer_args.get("adam_stepsize", 3e-4)
         self.mini_batch_size = optimizer_args.get("mini_batch_size", 64) # TODO: implement logic for when actors*horizon < batch_size
-        self.optimization_epochs = optimizer_args.get("optimization_epochs", 64) 
+        self.optimization_epochs = optimizer_args.get("optimization_epochs", 64) # What do we do with this?
         self.optimizer = optim.Adam(self.policy.parameters(), lr=self.adam_stepsize)
         self.value_optimizer = optim.Adam(self.value_function.parameters(), lr=self.adam_stepsize) # Initially separate into a different optimiser that for now uses the same parameter values as the policy one
         self.mode = mode
@@ -85,10 +85,20 @@ class PPO():
             trajectories["info"].append(info)
             trajectories["log_prob"].append(log_prob)
 
-            if np.any(terminated):
+            if np.all(terminated):
                 break
             
             obs = next_obs
+
+            rewards = np.stack(trajectories["reward"])
+            if rewards.ndim == 1:
+                rewards = rewards[:, None]
+
+            total_return = rewards.sum()
+            mean_return = rewards.sum(axis=0).mean()
+            print(f"Total Rewards: {total_return}")
+            print(f"Mean Rewards: {mean_return}")
+
         return trajectories
 
     def advantage_estimates(self, trajectories, gamma, gae_lambda):
@@ -183,6 +193,8 @@ class PPO():
                 policy_loss.backward()
                 self.optimizer.step()
 
+        print(f"Policy loss: {policy_loss.item()}")
+
     def update_value_network(self, trajectories, gamma):
 
         # Define MSE Loss for regression used in Value Function Network
@@ -244,6 +256,8 @@ class PPO():
                 self.value_optimizer.zero_grad()
                 value_loss.backward()
                 self.value_optimizer.step()
+
+        print(f"Value Function Loss: {value_loss.item()}")
 
     def set_mode(self, mode: str):
         self.policy.mode = mode

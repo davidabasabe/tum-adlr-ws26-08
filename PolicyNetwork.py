@@ -159,15 +159,33 @@ class PolicyNetwork(nn.Module):
         Returns:
             torch.Tensor: Deterministic action tensor
         """
+
         if not torch.is_tensor(observation):
             observation = torch.tensor(observation, dtype=torch.float32)
 
+        # Add batch dimension if single observation
+        single_env = False
+        if observation.ndim == 1:
+            observation = observation.unsqueeze(0)  # shape [1, obs_dim]
+            single_env = True
+    
         if self.action_type == "continuous":
             mean, _ = self.forward(observation)
-            return torch.clamp(mean, self.action_lowerbounds, self.action_upperbounds)
+            action = torch.clamp(mean, self.action_lowerbounds, self.action_upperbounds)
         else:
             probs = self.forward(observation)
-            return torch.argmax(probs, dim=-1)
+            action = torch.argmax(probs, dim=-1)
+    
+        # Detach from graph and move to CPU
+        action = action.detach().cpu()
+    
+        # Remove batch dimension for single-env
+        if single_env:
+            if self.action_type == "continuous":
+                return action.squeeze(0)  # returns tensor of shape [action_dim]
+            else:
+                return action.item()      # returns scalar for discrete action
+        return action 
 
         
     

@@ -39,18 +39,19 @@ ppo_test = PPO(env, policy_network, value_network, optimizer_args)
 
 gamma = 0.99
 gae_lambda = 0.95
-horizon = 1000
-iterations = 150
+horizon = 2000
+iterations = 100
 
 ppo_test.set_mode("train")
 ppo_test.train(gamma, gae_lambda, horizon, iterations)
+#ppo_test.load_minimal_model("2025-11-23_19-59-16")
 ppo_test.set_mode("deploy")
 
 ppo_test.save_minimal_model()
 obs, _ = env.reset()
 while True:
     action = ppo_test.policy.get_deterministic_argmax_action(obs)
-    next_obs, reward, terminated, truncated, info = env.step(action.item())
+    next_obs, reward, terminated, truncated, info = env.step(action)
     done = terminated or truncated
     if done:
         obs, info = env.reset()
