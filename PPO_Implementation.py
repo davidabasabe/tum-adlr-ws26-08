@@ -5,6 +5,9 @@ import gymnasium as gym
 import PolicyNetwork 
 import ValueNetwork
 import numpy as np
+from pathlib import Path
+import time
+import os
 
 
 class PPO():
@@ -244,6 +247,61 @@ class PPO():
 
     def set_mode(self, mode: str):
         self.policy.mode = mode
+        if mode == "train":
+            self.policy.train()
+            self.value_function.train()
+        else:
+            self.policy.eval()
+            self.value_function.eval()
+
+    def save_minimal_model(self):
+        timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+        directory = Path(f"models/{timestamp}")
+        directory.mkdir(parents=True, exist_ok=True)
+
+        torch.save(self.policy.state_dict(), f"models/{timestamp}/policy.pth")
+        torch.save(self.value_function.state_dict(), f"models/{timestamp}/value_function.pth")
+
+    def save_model_checkpoint(self, current_epoch: int, current_step: int, gamma: float = 0.99):
+        timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+        directory = Path(f"models/{timestamp}/checkpoints")
+        directory.mkdir(parents=True, exist_ok=True)
+
+        checkpoint = {
+            "policy_state_dict": self.policy.state_dict(),
+            "value_state_dict": self.value_function.state_dict(),
+            "policy_optimizer": self.optimizer.state_dict(),
+            "value_optimizer": self.value_optimizer.state_dict(),
+            "epoch": current_epoch,
+            "step": current_step,          # optional
+            "other_info": {"gamma": gamma} # optional
+        }
+
+        torch.save(checkpoint, f"models/{timestamp}/checkpoints/ppo_checkpoint_{current_epoch + 1}.pth")
+
+    def load_minimal_model(self, model_folder: str):
+        policy_model_str = f"models/{model_folder}/policy.pth"
+        value_fcn_model_str = f"models/{model_folder}/value_function.pth"
+        self.policy.load_state_dict(torch.load(policy_model_str))
+        self.value_function.load_state_dict(torch.load(value_fcn_model_str))
+
+    def load_model_checkpoint(self, model_folder: str, epoch: int):
+        checkpoint_directory_str = f"models/{model_folder}/checkpoints/ppo_checkpoint_{str(epoch)}"
+        checkpoint = torch.load(checkpoint_directory_str)
+
+        self.policy.load_state_dict(checkpoint["policy_state_dict"])
+        self.value_function.load_state_dict(checkpoint["value_state_dict"])
+
+        self.optimizer.load_state_dict(checkpoint["policy_optimizer"])
+        self.value_optimizer.load_state_dict(checkpoint["value_optimizer"])
+
+        epoch = checkpoint["epoch"]
+        step = checkpoint["step"]
+
+        return epoch, step
+
+
+
 
 
 

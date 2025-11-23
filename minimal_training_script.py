@@ -39,13 +39,14 @@ ppo_test = PPO(env, policy_network, value_network, optimizer_args)
 
 gamma = 0.99
 gae_lambda = 0.95
-horizon = 3000
-iterations = 50
+horizon = 1000
+iterations = 150
 
 ppo_test.set_mode("train")
 ppo_test.train(gamma, gae_lambda, horizon, iterations)
-
 ppo_test.set_mode("deploy")
+
+ppo_test.save_minimal_model()
 obs, _ = env.reset()
 while True:
     action = ppo_test.policy.get_deterministic_argmax_action(obs)
