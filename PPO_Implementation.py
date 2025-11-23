@@ -13,7 +13,8 @@ class PPO():
             env: gym.Env,
             initial_policy : PolicyNetwork,
             value_function : ValueNetwork,
-            optimizer_args: dict
+            optimizer_args: dict,
+            mode: str = "deploy"
             ):
         self.env = env
         self.policy : PolicyNetwork = initial_policy
@@ -23,18 +24,22 @@ class PPO():
         self.optimization_epochs = optimizer_args.get("optimization_epochs", 64) 
         self.optimizer = optim.Adam(self.policy.parameters(), lr=self.adam_stepsize)
         self.value_optimizer = optim.Adam(self.value_function.parameters(), lr=self.adam_stepsize) # Initially separate into a different optimiser that for now uses the same parameter values as the policy one
+        self.mode = mode
+        self.set_mode(mode)
         # TODO: unterscheidung zwischen optimizer args für policy opt und value opt
         
 
 
     # TODO: think about stopping criterion (probably its better to be able to give one than only regulating via max_iterations) -> from paper: If the mean KL-divergence of the new policy from the old grows beyond a threshold, we stop taking gradient steps.
     
-    def train(self, gamma, gae_lambda, iterations):
+    def train(self, gamma, gae_lambda, horizon, iterations):
         for iteration in range(iterations):
-            advantage_estimates = []
-            trajectories = self.run_policy_in_env(self.policy, self.env, self.horizon, self.num_actors)
-            advantage_estimates_of_actor = advantage_estimates(trajectories, gamma, gae_lambda)
-            self.update_policy(self.policy, self.optimization_epochs, self.mini_batch_size, self.adam_stepsize) #This corresponds to 'optimize surrogate' and 'theta_old := theta'
+            print(f"Now training iteration {iteration + 1} out of {iterations}...")
+            advantage_estimates_of_actor = []
+            trajectories = self.run_policy_in_env(horizon)
+            advantage_estimates_of_actor = self.advantage_estimates(trajectories, gamma, gae_lambda)
+            self.update_policy(trajectories, advantage_estimates_of_actor) #This corresponds to 'optimize surrogate' and 'theta_old := theta'
+            self.update_value_network(trajectories, gamma)
              #TODO for later: do we need to be able to give loss as argument?
 
 
@@ -54,88 +59,122 @@ class PPO():
         """
     # num_actors is encoded in the environment already
         obs, _ = self.env.reset()
-        trajectories = []
-        log_probs = []
+        trajectories = {
+            "obs": [],
+            "reward": [],
+            "action": [],
+            "next_obs": [],
+            "terminated": [],
+            "truncated": [],
+            "info": [],
+            "log_prob": []
+        }
         for t in range(horizon):
             action, log_prob = self.policy.sample_probabilistic_action(obs)
             next_obs, reward, terminated, truncated, info = self.env.step(action)
-            trajectories.append((obs, reward, action, next_obs, terminated, truncated, info))
-            log_probs.append(log_prob)
-            if (terminated):
+
+            trajectories["obs"].append(obs)
+            trajectories["action"].append(action)
+            trajectories["reward"].append(reward)
+            trajectories["next_obs"].append(next_obs)
+            trajectories["terminated"].append(terminated)
+            trajectories["truncated"].append(truncated)
+            trajectories["info"].append(info)
+            trajectories["log_prob"].append(log_prob)
+
+            if np.any(terminated):
                 break
+            
             obs = next_obs
-        log_probs = torch.stack(log_probs, dim=0)
-        return trajectories, log_probs
-
-
-
-
+        return trajectories
 
     def advantage_estimates(self, trajectories, gamma, gae_lambda):
         # Convert numpy arrays to torch tensors first
-        obs        = torch.from_numpy(np.stack([tr[0] for tr in trajectories])).float()
-        rewards    = torch.tensor([tr[1] for tr in trajectories], dtype=torch.float32)
-        rewards = rewards.view(-1, 1)  # shape [T,1]
-        next_obs   = torch.from_numpy(np.stack([tr[3] for tr in trajectories])).float()
-        terminated = torch.tensor([tr[4] for tr in trajectories], dtype=torch.bool)
-        V      = self.value_function(obs)          # shape (T,)
-        V_next = self.value_function(next_obs)     # shape (T,)
+        obs        = torch.from_numpy(np.stack(trajectories["obs"])).float()         # [T, N, obs_dim]
+        rewards    = torch.tensor(trajectories["reward"], dtype=torch.float32)      # [T, N]
+        actions    = torch.tensor(trajectories["action"], dtype=torch.int64)        # [T, N]
+        next_obs   = torch.from_numpy(np.stack(trajectories["next_obs"])).float()   # [T, N, obs_dim]
+        terminated = torch.tensor(trajectories["terminated"], dtype=torch.bool)     # [T, N]
+        truncated  = torch.tensor(trajectories["truncated"], dtype=torch.bool)      # [T, N]
         
+        V      = self.value_function(obs)       # [T, N, 1] or [T, N]
+        V_next = self.value_function(next_obs)  # [T, N, 1] or [T, N]
         
         # no bootstrap after true terminal transitions
         V_next[terminated] = 0.0
-        delta = rewards + gamma * V_next - V
-        T = len(trajectories)
-        advantages = torch.zeros(T)
-        gae = 0.0 #TODO ist das true
+        
+        delta = rewards + gamma * V_next.squeeze(-1) - V.squeeze(-1)  # [T, N]
+        
+        T = len(trajectories["reward"])
+        
+        advantages = torch.zeros_like(delta)  # [T, N]
+        
+        gae = 0.0  # TODO ist das true
         # TODO: prove/check this recursive formulation of the advantages
         for t in reversed(range(T)):
-            mask = 1.0 - float(terminated[t])
-            gae = delta[t].item() + gamma * gae_lambda * mask * gae  # convert tensor to float
+            mask = 1.0 - terminated[t].float()   # [N]
+            gae = delta[t] + gamma * gae_lambda * mask * gae
             advantages[t] = gae
+        
         return advantages
 
 
-    def update_policy(self, trajectories, advantages, old_log_probs: torch.Tensor, clip_epsilon=0.2):
-        actions = torch.from_numpy(np.stack([tr[2] for tr in trajectories])).float()
-        observations = torch.from_numpy(np.stack([tr[0] for tr in trajectories])).float()
-        # slice trajectories into batches
-        T = len(trajectories)
-        indices = torch.randperm(T)
+    def update_policy(self, trajectories, advantages, clip_epsilon=0.2):
+        # Convert lists to tensors / arrays
+        obs_arr      = np.stack(trajectories["obs"])        # [T, obs_dim] or [T, N, obs_dim]
+        actions_arr  = np.stack(trajectories["action"])    # [T,] or [T, N]
+        old_logp_arr = np.stack([lp.detach().numpy() for lp in trajectories["log_prob"]])  # [T,] or [T, N]
+        advantages_arr = np.array([adv.detach().numpy() for adv in advantages])             # [T,] or [T, N]
+
+        obs     = torch.from_numpy(obs_arr).float()
+        actions = torch.from_numpy(actions_arr).float()
+        old_log_probs = torch.from_numpy(old_logp_arr).float()
+        advantages = torch.from_numpy(advantages_arr).float()
+
+        # Flatten time × env dimension for vectorized environments
+        if obs.ndim == 3:  # [T, N, obs_dim]
+            T, N, D = obs.shape
+            obs         = obs.reshape(T * N, D)
+            actions     = actions.reshape(T * N, -1)
+            old_log_probs = old_log_probs.reshape(T * N)
+            advantages  = advantages.reshape(T * N)
+        else:
+            T = obs.shape[0]  # single-env
+
+        # slice trajectories into batches over flattened time/env dimension
+        indices = torch.randperm(obs.shape[0])
 
         # optimization loops
         for epoch in range(self.optimization_epochs):
             # iteration over batches
-            for start in range(0, T, self.mini_batch_size):
+            for start in range(0, obs.shape[0], self.mini_batch_size):
                 end = start + self.mini_batch_size
-                mb_idx = indices[start:end] 
+                mb_idx = indices[start:end]
 
                 # create the batch parts
-                obs_mb         = observations[mb_idx]
-                
-                actions_mb     = actions[mb_idx]
-                print("shape of actions: "+str(actions.shape))
-                print("shape of old_logp: "+str(old_log_probs.shape))
-                old_logp_mb    = old_log_probs[mb_idx]
-                advantages_mb  = advantages[mb_idx]
+                obs_mb        = obs[mb_idx]
+                actions_mb    = actions[mb_idx]
+                old_logp_mb   = old_log_probs[mb_idx]
+                advantages_mb = advantages[mb_idx]
+
                 # compute the actions logprobs under current parameters
                 new_logp_mb = self.policy.get_log_prob(obs_mb, actions_mb)
 
-                # compute ratio = exp(old_logprob-current log_prob)
-                ratio = torch.exp(old_logp_mb-new_logp_mb)
+                # compute ratio = exp(new - old)
+                ratio = torch.exp(new_logp_mb - old_logp_mb)
 
                 # compute unclipped objective
                 unclipped_obj = ratio * advantages_mb
-                
+
                 # compute clipped objective
-                clipped_obj   = torch.clamp(ratio, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * advantages_mb
+                clipped_obj = torch.clamp(ratio, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * advantages_mb
 
                 # take minimum of them
                 objective_array = torch.min(unclipped_obj, clipped_obj)
 
-                # compute loss ('-' is because we want to maximize but we give it as minimization problem to optimizer)
+                # compute loss ('-' because we maximize)
                 policy_loss = -objective_array.mean()
-                
+
                 # compute gradient and call optimizer step
                 self.optimizer.zero_grad()
                 policy_loss.backward()
@@ -145,17 +184,23 @@ class PPO():
 
         # Define MSE Loss for regression used in Value Function Network
         value_loss_function = nn.MSELoss()
-        n_trajectories = len(trajectories)
+        rewards_arr = np.stack(trajectories["reward"])   # shape (T,) or (T, N)
+        obs_arr     = np.stack(trajectories["obs"])      # shape (T, obs_dim) or (T, N, obs_dim)
+        if rewards_arr.ndim == 1:
+            n_trajectories = 1
+        else:
+            n_trajectories = rewards_arr.shape[1]
+
 
         # Optimization loop
         for epoch in range(self.optimization_epochs):
-            
+        
             # Shuffle trajectory order
             traj_indices = torch.randperm(n_trajectories).tolist()
 
             # Process trajectories in batches
-            for start_idx in range(0, n_trajectories, batch_size):
-                end_idx = min(start_idx + batch_size, n_trajectories)
+            for start_idx in range(0, n_trajectories, self.mini_batch_size):
+                end_idx = min(start_idx + self.mini_batch_size, n_trajectories)
                 batch_traj_indices = traj_indices[start_idx:end_idx]
 
                 batch_obs_list = []
@@ -163,11 +208,13 @@ class PPO():
 
                 # Process each trajectory in the batch
                 for idx in batch_traj_indices:
-                    trajectory = trajectories[idx]
-
-                    # Extract observations and rewards for this trajectory
-                    traj_rewards = torch.tensor([step[1] for step in trajectory], dtype=torch.float32).view(-1, 1)
-                    traj_obs = torch.from_numpy(np.stack([step[0] for step in trajectory])).float()
+                
+                    if rewards_arr.ndim == 1:
+                        traj_rewards = torch.tensor(rewards_arr, dtype=torch.float32).view(-1, 1)
+                        traj_obs = torch.from_numpy(obs_arr).float()
+                    else:
+                        traj_rewards = torch.tensor(rewards_arr[:, idx], dtype=torch.float32).view(-1, 1)
+                        traj_obs = torch.from_numpy(obs_arr[:, idx]).float()
 
                     # Calculate discounted rewards (returns) for this trajectory
                     discounted_rewards = torch.zeros_like(traj_rewards)
@@ -195,7 +242,10 @@ class PPO():
                 value_loss.backward()
                 self.value_optimizer.step()
 
-        
+    def set_mode(self, mode: str):
+        self.policy.mode = mode
+
+
 
         
 

@@ -1,0 +1,58 @@
+import gymnasium as gym
+from PPO_Implementation import PPO
+from ValueNetwork import ValueNetwork
+from PolicyNetwork import PolicyNetwork
+import torch
+import torch.nn as nn
+
+env = gym.make("CartPole-v1", render_mode="human")
+obs_space = env.observation_space
+act_space = env.action_space
+
+if isinstance(obs_space, gym.spaces.Discrete):
+    in_features = obs_space.n
+else:
+    in_features = obs_space.shape[0]
+
+if isinstance(act_space, gym.spaces.Discrete):  
+    out_features = act_space.n
+else: 
+    out_features = act_space.shape[0]
+
+num_hidden = 256
+
+policy_hidden_one = nn.Linear(in_features, num_hidden)
+policy_relu = nn.ReLU()
+policy_hidden_two = nn.Linear(num_hidden, num_hidden)
+policy_hidden_layers = [policy_hidden_one, policy_relu, policy_hidden_two]
+policy_network = PolicyNetwork(obs_space, act_space, policy_hidden_layers)
+
+value_hidden_one = nn.Linear(in_features, num_hidden)
+value_relu = nn.ReLU()
+value_hidden_two = nn.Linear(num_hidden, num_hidden)
+value_hidden_layers = [value_hidden_one, value_relu, value_hidden_two]
+value_network = ValueNetwork(obs_space, value_hidden_layers)
+
+optimizer_args = {}
+
+ppo_test = PPO(env, policy_network, value_network, optimizer_args)
+
+gamma = 0.99
+gae_lambda = 0.95
+horizon = 3000
+iterations = 50
+
+ppo_test.set_mode("train")
+ppo_test.train(gamma, gae_lambda, horizon, iterations)
+
+ppo_test.set_mode("deploy")
+obs, _ = env.reset()
+while True:
+    action = ppo_test.policy.get_deterministic_argmax_action(obs)
+    next_obs, reward, terminated, truncated, info = env.step(action.item())
+    done = terminated or truncated
+    if done:
+        obs, info = env.reset()
+    env.render()
+
+

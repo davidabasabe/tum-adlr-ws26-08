@@ -24,6 +24,7 @@ class PolicyNetwork(nn.Module):
     ):
         super().__init__()
 
+        self.mode = "deploy"
         # Inputsize <- depends on observation_space
         self.obs_size = observation_space.shape[0]
 
@@ -70,6 +71,10 @@ class PolicyNetwork(nn.Module):
         Forward pass through the network. Primarily used as a subroutine of
         `sample_probabilistic_action` and `get_deterministic_argmax_action`. --> use these for getting an action
         """
+        if not isinstance(obs, torch.Tensor):
+            obs = torch.from_numpy(obs)
+
+
         x = self.hidden_net(obs)
         if self.action_type == "continuous":
             mean = self.action_mean(x)
@@ -115,11 +120,11 @@ class PolicyNetwork(nn.Module):
             #print("action after being converted to numpy array:")
             #print(action)
 
-        else:
+        else: 
             probs = self.forward(state)
-            dist = torch.distributions.Categorical(probs)
-            action = dist.sample()
-            log_prob = dist.log_prob(action)
+            dist = torch.distributions.Categorical(probs=probs)
+            action = dist.sample().item()
+            log_prob = dist.log_prob(torch.tensor(action))
 
         return action, log_prob
     
