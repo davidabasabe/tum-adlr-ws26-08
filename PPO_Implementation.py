@@ -115,8 +115,15 @@ class PPO():
             trajectories: list of length horizon of (seven-tuple)
             torch.Tensor: tensor of dim ? with log_probs of actions taken
         """
-    # num_actors is encoded in the environment already
+        # num_actors is encoded in the environment already
         obs, _ = self.env.reset()
+    
+        # Detect if single env or vectorized env
+        is_vectorized = isinstance(self.env.unwrapped, gym.vector.VectorEnv) if hasattr(self.env, 'unwrapped') else False
+        if not is_vectorized:
+            # Wrap single obs in a list to make it consistent with vectorized format
+            obs = [obs]
+        
         trajectories = {
             "obs": [],
             "reward": [],
@@ -127,20 +134,34 @@ class PPO():
             "info": [],
             "log_prob": []
         }
+        
         for t in range(horizon):
             actions, log_probs = self.policy.sample_probabilistic_action(obs)
+            
+            # For single env, extract the single action
+            if not is_vectorized:
+                actions = actions[0]
+            
             next_obs, reward, terminated, truncated, info = self.env.step(actions)
-
-            trajectories["obs"].append(obs)
+            
+            # Wrap single env outputs back into lists for consistency
+            if not is_vectorized:
+                next_obs = [next_obs]
+                reward = [reward]
+                terminated = [terminated]
+                truncated = [truncated]
+                info = [info]
+            
+            trajectories["obs"].append(obs if is_vectorized else obs[0])
             trajectories["action"].append(actions)
-            trajectories["reward"].append(reward)
-            trajectories["next_obs"].append(next_obs)
-            trajectories["terminated"].append(terminated)
-            trajectories["truncated"].append(truncated)
+            trajectories["reward"].append(reward if is_vectorized else reward[0])
+            trajectories["next_obs"].append(next_obs if is_vectorized else next_obs[0])
+            trajectories["terminated"].append(terminated if is_vectorized else terminated[0])
+            trajectories["truncated"].append(truncated if is_vectorized else truncated[0])
             trajectories["info"].append(info)
             trajectories["log_prob"].append(log_probs)
-
-            if np.all(terminated):
+    
+            if (is_vectorized and np.all(terminated)) or (not is_vectorized and terminated[0]):
                 break
             
             obs = next_obs
