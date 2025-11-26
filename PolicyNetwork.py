@@ -37,6 +37,13 @@ class PolicyNetwork(nn.Module):
         elif isinstance(action_space, gym.spaces.Discrete):
             self.action_type = "discrete"
             self.action_size = action_space.n
+        elif isinstance( action_space, gym.spaces.MultiDiscrete):
+            self.action_type = "multi_discrete"
+            self.actor_number = len(action_space.nvec)
+            self.action_size = int(np.sum(action_space.nvec))
+
+
+
         else:
             raise NotImplementedError("Action space is neither gym.spaces.Box nor gym.spaces.Discrete and thus not supported")
         
