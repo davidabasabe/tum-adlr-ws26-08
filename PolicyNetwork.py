@@ -93,7 +93,7 @@ class PolicyNetwork(nn.Module):
             probs = F.softmax(logits, dim=-1)
             return probs
         
-    def sample_probabilistic_action(self, state):
+    def sample_probabilistic_action(self, states):
         """
         Samples an action from the policy distribution and computes its log probability.
 
@@ -108,33 +108,45 @@ class PolicyNetwork(nn.Module):
                 - action: sampled action tensor
                 - log_prob: log probability of the sampled action
         """
-        if not torch.is_tensor(state):
-            state = np.array(state, dtype=np.float32)  # combine into one NumPy array
-            state = torch.from_numpy(state) 
+        actions = []
+        log_probs = []
+        for state in states:
+            if not torch.is_tensor(state):
+                state = np.array(state, dtype=np.float32)  # combine into one NumPy array
+                state = torch.from_numpy(state) 
 
-        if self.action_type == "continuous":
-            mean, std = self.forward(state)
-            #print("mean returned by policy network:")
-            #print(mean)
-            dist = Normal(mean, std)
-            action = dist.sample()
-            #print("sampled action:")
-            #print(action)
-            log_prob = dist.log_prob(action).sum(dim=-1)
-            action = torch.clamp(action, self.action_lowerbounds, self.action_upperbounds)
-            
-            # convert to NumPy for env.step()
-            action = action.detach().cpu().numpy()
-            #print("action after being converted to numpy array:")
-            #print(action)
+            if self.action_type == "continuous":
+                mean, std = self.forward(state)
+                #print("mean returned by policy network:")
+                #print(mean)
+                dist = Normal(mean, std)
+                action = dist.sample()
+                #print("sampled action:")
+                #print(action)
+                log_prob = dist.log_prob(action).sum(dim=-1)
+                action = torch.clamp(action, self.action_lowerbounds, self.action_upperbounds)
 
-        else: 
-            probs = self.forward(state)
-            dist = torch.distributions.Categorical(probs=probs)
-            action = dist.sample().item()
-            log_prob = dist.log_prob(torch.tensor(action))
+                # convert to NumPy for env.step()
+                action = action.detach().cpu().numpy()
 
-        return action, log_prob
+                log_probs.append(log_prob)
+                actions.append(action)
+                #print("action after being converted to numpy array:")
+                #print(action)
+
+            else: 
+                probs = self.forward(state)
+                dist = torch.distributions.Categorical(probs=probs)
+                action = dist.sample().item()
+                log_prob = dist.log_prob(torch.tensor(action))
+
+                log_probs.append(log_prob)
+                actions.append(action)
+
+        actions = np.array(actions)
+        log_probs = torch.tensor(log_probs) 
+
+        return actions, log_probs
     
     def get_log_prob(self, state, action):
         if not torch.is_tensor(state):

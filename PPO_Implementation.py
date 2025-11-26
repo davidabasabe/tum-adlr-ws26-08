@@ -73,17 +73,17 @@ class PPO():
             "log_prob": []
         }
         for t in range(horizon):
-            action, log_prob = self.policy.sample_probabilistic_action(obs)
-            next_obs, reward, terminated, truncated, info = self.env.step(action)
+            actions, log_probs = self.policy.sample_probabilistic_action(obs)
+            next_obs, reward, terminated, truncated, info = self.env.step(actions)
 
             trajectories["obs"].append(obs)
-            trajectories["action"].append(action)
+            trajectories["action"].append(actions)
             trajectories["reward"].append(reward)
             trajectories["next_obs"].append(next_obs)
             trajectories["terminated"].append(terminated)
             trajectories["truncated"].append(truncated)
             trajectories["info"].append(info)
-            trajectories["log_prob"].append(log_prob)
+            trajectories["log_prob"].append(log_probs)
 
             if np.all(terminated):
                 break
@@ -96,15 +96,15 @@ class PPO():
 
             total_return = rewards.sum()
             mean_return = rewards.sum(axis=0).mean()
-            print(f"Total Rewards: {total_return}")
-            print(f"Mean Rewards: {mean_return}")
 
+        print(f"Total Rewards: {total_return}")
+        print(f"Mean Rewards: {mean_return}")
         return trajectories
 
     def advantage_estimates(self, trajectories, gamma, gae_lambda):
         # Convert numpy arrays to torch tensors first
         obs        = torch.from_numpy(np.stack(trajectories["obs"])).float()         # [T, N, obs_dim]
-        rewards    = torch.tensor(trajectories["reward"], dtype=torch.float32)      # [T, N]
+        rewards    = torch.tensor(np.array(trajectories["reward"]), dtype=torch.float32)      # [T, N]
         actions    = torch.tensor(trajectories["action"], dtype=torch.int64)        # [T, N]
         next_obs   = torch.from_numpy(np.stack(trajectories["next_obs"])).float()   # [T, N, obs_dim]
         terminated = torch.tensor(trajectories["terminated"], dtype=torch.bool)     # [T, N]
