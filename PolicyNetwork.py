@@ -31,8 +31,12 @@ class PolicyNetwork(nn.Module):
         if isinstance(action_space, gym.spaces.Box):
             self.action_type = "continuous"
             self.action_dimension = action_space.shape[0]
-            self.action_lowerbounds = torch.tensor(action_space.low, dtype=torch.float32)
-            self.action_upperbounds = torch.tensor(action_space.high, dtype=torch.float32)
+            # Register as buffers so they move with the model
+            # Registering a buffer still creates self.action_lowerbounds and self.action_upperbounds!
+            self.register_buffer('action_lowerbounds', 
+                               torch.tensor(action_space.low, dtype=torch.float32))
+            self.register_buffer('action_upperbounds', 
+                               torch.tensor(action_space.high, dtype=torch.float32))
             # TODO: is setting dtype=torch.float32 manually good? (Could also depend on environment but I read that this is standard practice to ensure compatibility)
         elif isinstance(action_space, gym.spaces.Discrete):
             self.action_type = "discrete"
@@ -41,9 +45,6 @@ class PolicyNetwork(nn.Module):
             self.action_type = "multi_discrete"
             self.actor_number = len(action_space.nvec)
             self.action_size = int(action_space.nvec[0])
-
-
-
 
         else:
             raise NotImplementedError("Action space is neither gym.spaces.Box nor gym.spaces.Discrete nor gym.spaces.MultiDiscrete and thus not supported")
@@ -79,9 +80,11 @@ class PolicyNetwork(nn.Module):
         Forward pass through the network. Primarily used as a subroutine of
         `sample_probabilistic_action` and `get_deterministic_argmax_action`. --> use these for getting an action
         """
+        device = next(self.parameters()).device
         if not isinstance(obs, torch.Tensor):
             obs = torch.from_numpy(obs)
-
+    
+        obs = obs.to(device)
 
         x = self.hidden_net(obs)
         if self.action_type == "continuous":
@@ -111,9 +114,12 @@ class PolicyNetwork(nn.Module):
         actions = []
         log_probs = []
         for state in states:
+            device = next(self.parameters()).device
             if not torch.is_tensor(state):
-                state = np.array(state, dtype=np.float32)  # combine into one NumPy array
-                state = torch.from_numpy(state) 
+                state = np.array(state, dtype=np.float32) # combine into one NumPy array
+                state = torch.from_numpy(state)
+
+            state.to(device)
 
             if self.action_type == "continuous":
                 mean, std = self.forward(state)
@@ -124,7 +130,7 @@ class PolicyNetwork(nn.Module):
                 #print("sampled action:")
                 #print(action)
                 log_prob = dist.log_prob(action).sum(dim=-1)
-                action = torch.clamp(action, self.action_lowerbounds, self.action_upperbounds)
+                action = torch.clamp(action, self.action_lowerbounds, self.action_upperbounds) 
 
                 # convert to NumPy for env.step()
                 action = action.detach().cpu().numpy()
@@ -138,9 +144,9 @@ class PolicyNetwork(nn.Module):
                 probs = self.forward(state)
                 dist = torch.distributions.Categorical(probs=probs)
                 action = dist.sample().item()
-                log_prob = dist.log_prob(torch.tensor(action))
+                log_prob = dist.log_prob(torch.tensor(action, device=device))
 
-                log_probs.append(log_prob)
+                log_probs.append(log_prob.detach())
                 actions.append(action)
 
         actions = np.array(actions)
@@ -149,9 +155,16 @@ class PolicyNetwork(nn.Module):
         return actions, log_probs
     
     def get_log_prob(self, state, action):
+        device = next(self.parameters()).device
         if not torch.is_tensor(state):
             state = np.array(state, dtype=np.float32)  # combine into one NumPy array
-            state = torch.from_numpy(state) 
+            state = torch.from_numpy(state)
+        state = state.to(device)
+
+        if not torch.is_tensor(action):
+            action = torch.tensor(action, dtype=torch.float32).to(device)
+        else:
+            action = action.to(device)
 
         if self.action_type == "continuous":
             mean, std = self.forward(state)
@@ -180,8 +193,10 @@ class PolicyNetwork(nn.Module):
             torch.Tensor: Deterministic action tensor
         """
 
+        device = next(self.parameters()).device
         if not torch.is_tensor(observation):
             observation = torch.tensor(observation, dtype=torch.float32)
+        observation.to(device)
 
         # Add batch dimension if single observation
         single_env = False

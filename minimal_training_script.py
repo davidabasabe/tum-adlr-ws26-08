@@ -61,7 +61,7 @@ while True:
     next_obs, reward, terminated, truncated, info = render_env.step(action)
     done = terminated | truncated
     if done:
-        obs, info = envs.reset()
+        obs, info = render_env.reset()
     render_env.render()
 
 

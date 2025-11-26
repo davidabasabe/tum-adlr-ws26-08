@@ -19,9 +19,10 @@ class PPO():
             optimizer_args: dict,
             mode: str = "deploy"
             ):
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.env = env
-        self.policy : PolicyNetwork = initial_policy
-        self.value_function :ValueNetwork = value_function
+        self.policy : PolicyNetwork = initial_policy.to(self.device)
+        self.value_function :ValueNetwork = value_function.to(self.device)
         self.adam_stepsize = optimizer_args.get("adam_stepsize", 3e-4)
         self.mini_batch_size = optimizer_args.get("mini_batch_size", 64) # TODO: implement logic for when actors*horizon < batch_size
         self.optimization_epochs = optimizer_args.get("optimization_epochs", 64) # What do we do with this?
@@ -103,12 +104,12 @@ class PPO():
 
     def advantage_estimates(self, trajectories, gamma, gae_lambda):
         # Convert numpy arrays to torch tensors first
-        obs        = torch.from_numpy(np.stack(trajectories["obs"])).float()         # [T, N, obs_dim]
-        rewards    = torch.tensor(np.array(trajectories["reward"]), dtype=torch.float32)      # [T, N]
-        actions    = torch.tensor(trajectories["action"], dtype=torch.int64)        # [T, N]
-        next_obs   = torch.from_numpy(np.stack(trajectories["next_obs"])).float()   # [T, N, obs_dim]
-        terminated = torch.tensor(trajectories["terminated"], dtype=torch.bool)     # [T, N]
-        truncated  = torch.tensor(trajectories["truncated"], dtype=torch.bool)      # [T, N]
+        obs        = torch.from_numpy(np.stack(trajectories["obs"])).float().to(self.device)         # [T, N, obs_dim]
+        rewards    = torch.tensor(np.array(trajectories["reward"]), dtype=torch.float32).to(self.device)      # [T, N]
+        actions    = torch.tensor(np.array(trajectories["action"]), dtype=torch.int64).to(self.device)        # [T, N]
+        next_obs   = torch.from_numpy(np.stack(trajectories["next_obs"])).float().to(self.device)   # [T, N, obs_dim]
+        terminated = torch.tensor(np.array(trajectories["terminated"]), dtype=torch.bool).to(self.device)     # [T, N]
+        truncated  = torch.tensor(np.array(trajectories["truncated"]), dtype=torch.bool).to(self.device)      # [T, N]
         
         V      = self.value_function(obs)       # [T, N, 1] or [T, N]
         V_next = self.value_function(next_obs)  # [T, N, 1] or [T, N]
@@ -122,7 +123,8 @@ class PPO():
         
         advantages = torch.zeros_like(delta)  # [T, N]
         
-        gae = 0.0  # TODO ist das true
+        #gae = 0.0
+        gae = torch.zeros(delta.shape[1] if delta.ndim > 1 else 1, device=self.device)
         # TODO: prove/check this recursive formulation of the advantages
         for t in reversed(range(T)):
             mask = 1.0 - terminated[t].float()   # [N]
@@ -136,13 +138,13 @@ class PPO():
         # Convert lists to tensors / arrays
         obs_arr      = np.stack(trajectories["obs"])        # [T, obs_dim] or [T, N, obs_dim]
         actions_arr  = np.stack(trajectories["action"])    # [T,] or [T, N]
-        old_logp_arr = np.stack([lp.detach().numpy() for lp in trajectories["log_prob"]])  # [T,] or [T, N]
-        advantages_arr = np.array([adv.detach().numpy() for adv in advantages])             # [T,] or [T, N]
+        old_logp_arr = np.stack([lp.detach().cpu().numpy() for lp in trajectories["log_prob"]])  # [T,] or [T, N]
+        advantages_arr = np.array([adv.detach().cpu().numpy() for adv in advantages])             # [T,] or [T, N]
 
-        obs     = torch.from_numpy(obs_arr).float()
-        actions = torch.from_numpy(actions_arr).float()
-        old_log_probs = torch.from_numpy(old_logp_arr).float()
-        advantages = torch.from_numpy(advantages_arr).float()
+        obs     = torch.from_numpy(obs_arr).float().to(self.device)
+        actions = torch.from_numpy(actions_arr).float().to(self.device)
+        old_log_probs = torch.from_numpy(old_logp_arr).float().to(self.device)
+        advantages = torch.from_numpy(advantages_arr).float().to(self.device)
 
         # Flatten time × env dimension for vectorized environments
         if obs.ndim == 3:  # [T, N, obs_dim]
@@ -155,7 +157,7 @@ class PPO():
             T = obs.shape[0]  # single-env
 
         # slice trajectories into batches over flattened time/env dimension
-        indices = torch.randperm(obs.shape[0])
+        indices = torch.randperm(obs.shape[0], device=self.device)
 
         # optimization loops
         for epoch in range(self.optimization_epochs):
@@ -225,11 +227,11 @@ class PPO():
                 for idx in batch_traj_indices:
                 
                     if rewards_arr.ndim == 1:
-                        traj_rewards = torch.tensor(rewards_arr, dtype=torch.float32).view(-1, 1)
-                        traj_obs = torch.from_numpy(obs_arr).float()
+                        traj_rewards = torch.tensor(rewards_arr, dtype=torch.float32).view(-1, 1).to(self.device)
+                        traj_obs = torch.from_numpy(obs_arr).float().to(self.device)
                     else:
-                        traj_rewards = torch.tensor(rewards_arr[:, idx], dtype=torch.float32).view(-1, 1)
-                        traj_obs = torch.from_numpy(obs_arr[:, idx]).float()
+                        traj_rewards = torch.tensor(rewards_arr[:, idx], dtype=torch.float32).view(-1, 1).to(self.device)
+                        traj_obs = torch.from_numpy(obs_arr[:, idx]).float().to(self.device)
 
                     # Calculate discounted rewards (returns) for this trajectory
                     discounted_rewards = torch.zeros_like(traj_rewards)

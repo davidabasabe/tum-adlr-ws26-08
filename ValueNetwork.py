@@ -24,8 +24,6 @@ class ValueNetwork(nn.Module):
 
         # Inputsize <- depends on observation_space
         self.obs_size = observation_space.shape[0]
-
-        
         
         # Validate hidden layers
         if not hidden_layers or not all(isinstance(layer, nn.Module) for layer in hidden_layers):
@@ -49,9 +47,11 @@ class ValueNetwork(nn.Module):
 
 
     def forward(self, obs):
+        device = next(self.parameters()).device
         if not torch.is_tensor(obs):
-            obs= np.array(obs, dtype=np.float32)  # combine into one NumPy array
-            obs= torch.from_numpy(obs)
+            obs = np.array(obs, dtype=np.float32)  # combine into one NumPy array
+            obs = torch.from_numpy(obs)
+        obs = obs.to(device)
         x = self.hidden_net(obs)
         return self.value_head(x)
 
