@@ -40,12 +40,13 @@ class PolicyNetwork(nn.Module):
         elif isinstance( action_space, gym.spaces.MultiDiscrete):
             self.action_type = "multi_discrete"
             self.actor_number = len(action_space.nvec)
-            self.action_size = int(np.sum(action_space.nvec))
+            self.action_size = int(action_space.nvec[0])
+
 
 
 
         else:
-            raise NotImplementedError("Action space is neither gym.spaces.Box nor gym.spaces.Discrete and thus not supported")
+            raise NotImplementedError("Action space is neither gym.spaces.Box nor gym.spaces.Discrete nor gym.spaces.MultiDiscrete and thus not supported")
         
         # Validate hidden layers
         if not hidden_layers or not all(isinstance(layer, nn.Module) for layer in hidden_layers):
