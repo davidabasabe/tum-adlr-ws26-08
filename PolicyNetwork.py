@@ -57,13 +57,17 @@ class PolicyNetwork(nn.Module):
         self.hidden_net = nn.Sequential(*hidden_layers)
 
         # Determine last layer for output
-        last_layer = hidden_layers[-1]
+        last_layer_index = -1
+        last_layer = hidden_layers[last_layer_index]
+        while (not hasattr(last_layer, "out_features")):
+            last_layer_index -= 1
+            last_layer = hidden_layers[last_layer_index]
+
 
         # Ensure last layer has out_features (i.e., can connect to action layer)
         if not hasattr(last_layer, "out_features"):
             raise ValueError(
-                "The last hidden layer must have 'out_features' attribute (because it should represent a distribution over actions"
-                " e.g., it should be an nn.Linear layer)"
+                "there are no layers with out.features. this is not supported"
             )
         
         last_out_features = last_layer.out_features

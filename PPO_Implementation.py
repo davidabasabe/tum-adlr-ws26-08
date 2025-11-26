@@ -2,8 +2,8 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import gymnasium as gym
-import PolicyNetwork 
-import ValueNetwork
+from PolicyNetwork import PolicyNetwork 
+from ValueNetwork import ValueNetwork
 import numpy as np
 from pathlib import Path
 import time
@@ -14,19 +14,73 @@ class PPO():
     def __init__(
             self,
             env: gym.Env,
-            initial_policy : PolicyNetwork,
-            value_function : ValueNetwork,
-            optimizer_args: dict,
+            optimizer_args=None,
+            initial_policy=None,
+            value_function=None,
             mode: str = "deploy"
             ):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.env = env
-        self.policy : PolicyNetwork = initial_policy.to(self.device)
-        self.value_function :ValueNetwork = value_function.to(self.device)
-        self.adam_stepsize = optimizer_args.get("adam_stepsize", 3e-4)
-        self.mini_batch_size = optimizer_args.get("mini_batch_size", 64) # TODO: implement logic for when actors*horizon < batch_size
-        self.optimization_epochs = optimizer_args.get("optimization_epochs", 64) # What do we do with this?
-        self.optimizer = optim.Adam(self.policy.parameters(), lr=self.adam_stepsize)
+        
+        # get obs and action space
+        if hasattr(env, "single_observation_space"):
+            obs_space =env.single_observation_space
+        else:
+            obs_space = env.observation_space
+        if hasattr(env, "single_action_space"):
+            act_space = env.single_action_space
+        else:
+            act_space = env.action_space
+
+        # initialize the policy 
+        if(initial_policy is None):
+            num_hidden = 256
+            if isinstance(obs_space, gym.spaces.Discrete):
+                in_features = obs_space.n
+            else:
+                in_features = obs_space.shape[0]
+            policy_hidden_one = nn.Linear(in_features, num_hidden)
+            policy_relu = nn.ReLU()
+            policy_hidden_two = nn.Linear(num_hidden, num_hidden)
+            policy_relu_two = nn.ReLU()
+            hidden_layers = [policy_hidden_one, policy_relu, policy_hidden_two, policy_relu_two]
+            initial_policy = PolicyNetwork(obs_space, act_space, hidden_layers)
+
+        self.policy= initial_policy.to(self.device)
+            
+        # initialize the value function
+        if (value_function is None):
+            num_hidden = 256
+            if isinstance(obs_space, gym.spaces.Discrete):
+                in_features = obs_space.n
+            else:
+                in_features = obs_space.shape[0]
+            value_hidden_one = nn.Linear(in_features, num_hidden)
+            value_relu = nn.ReLU()
+            value_hidden_two = nn.Linear(num_hidden, num_hidden)
+            value_relu_two = nn.ReLU()
+            hidden_layers = [value_hidden_one, value_relu, value_hidden_two, value_relu_two]
+            value_function = PolicyNetwork(obs_space, act_space, hidden_layers)
+        self.value_function = value_function.to(self.device)
+
+        # default values
+        default_adam_stepsize = 1e-3
+        default_mini_batch_size = 64
+        default_epochs = 10
+
+        # optimizer_args can be None or a dictionary
+        optimizer_args = None  # or {"adam_stepsize": 5e-4, "epochs": 20}
+
+        # safe extraction with defaults
+        self.adam_stepsize = optimizer_args.get("adam_stepsize", default_adam_stepsize) \
+            if optimizer_args is not None else default_adam_stepsize
+
+        self.mini_batch_size = optimizer_args.get("mini_batch_size", default_mini_batch_size) \
+            if optimizer_args is not None else default_mini_batch_size
+
+        self.optimization_epochs = optimizer_args.get("epochs", default_epochs) \
+            if optimizer_args is not None else default_epochs
+        self.optimizer = optim.Adam(self.policy.parameters(), lr=self.adam_stepsize, )
         self.value_optimizer = optim.Adam(self.value_function.parameters(), lr=self.adam_stepsize) # Initially separate into a different optimiser that for now uses the same parameter values as the policy one
         self.mode = mode
         self.set_mode(mode)
