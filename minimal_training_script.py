@@ -2,12 +2,15 @@ import gymnasium as gym
 from PPO_Implementation import PPO
 from ValueNetwork import ValueNetwork
 from PolicyNetwork import PolicyNetwork
+from gymnasium.vector import SyncVectorEnv
 import torch
 import torch.nn as nn
 
-env = gym.make("CartPole-v1", render_mode="human")
-obs_space = env.observation_space
-act_space = env.action_space
+#env = gym.make("CartPole-v1", render_mode="human")
+n_envs = 4
+envs = SyncVectorEnv([lambda: gym.make("CartPole-v1") for _ in range(n_envs)])
+obs_space = envs.observation_space
+act_space = envs.action_space
 
 if isinstance(obs_space, gym.spaces.Discrete):
     in_features = obs_space.n
@@ -35,7 +38,7 @@ value_network = ValueNetwork(obs_space, value_hidden_layers)
 
 optimizer_args = {}
 
-ppo_test = PPO(env, policy_network, value_network, optimizer_args)
+ppo_test = PPO(envs, policy_network, value_network, optimizer_args)
 
 gamma = 0.99
 gae_lambda = 0.95
@@ -48,13 +51,13 @@ ppo_test.train(gamma, gae_lambda, horizon, iterations)
 ppo_test.set_mode("deploy")
 
 ppo_test.save_minimal_model()
-obs, _ = env.reset()
+obs, _ = envs.reset()
 while True:
     action = ppo_test.policy.get_deterministic_argmax_action(obs)
-    next_obs, reward, terminated, truncated, info = env.step(action)
-    done = terminated or truncated
+    next_obs, reward, terminated, truncated, info = envs.step(action)
+    done = terminated | truncated
     if done:
-        obs, info = env.reset()
-    env.render()
+        obs, info = envs.reset()
+    envs.envs[0].render()
 
 
