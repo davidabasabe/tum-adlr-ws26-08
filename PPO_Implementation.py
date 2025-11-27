@@ -60,7 +60,7 @@ class PPO():
             value_hidden_two = nn.Linear(num_hidden, num_hidden)
             value_relu_two = nn.ReLU()
             hidden_layers = [value_hidden_one, value_relu, value_hidden_two, value_relu_two]
-            value_function = PolicyNetwork(obs_space, act_space, hidden_layers)
+            value_function = ValueNetwork(obs_space, hidden_layers)
         self.value_function = value_function.to(self.device)
 
         # default values
@@ -98,7 +98,7 @@ class PPO():
             advantage_estimates_of_actor = self.advantage_estimates(trajectories, gamma, gae_lambda)
             self.update_policy(trajectories, advantage_estimates_of_actor) #This corresponds to 'optimize surrogate' and 'theta_old := theta'
             self.update_value_network(trajectories, gamma)
-             #TODO for later: do we need to be able to give loss as argument?
+            #TODO for later: do we need to be able to give loss as argument?
 
 
             #TODO: Can we run actors in parallel?
@@ -123,7 +123,7 @@ class PPO():
         if not is_vectorized:
             # Wrap single obs in a list to make it consistent with vectorized format
             obs = [obs]
-        
+
         trajectories = {
             "obs": [],
             "reward": [],
@@ -134,16 +134,16 @@ class PPO():
             "info": [],
             "log_prob": []
         }
-        
+
         for t in range(horizon):
             actions, log_probs = self.policy.sample_probabilistic_action(obs)
-            
+
             # For single env, extract the single action
             if not is_vectorized:
                 actions = actions[0]
-            
+
             next_obs, reward, terminated, truncated, info = self.env.step(actions)
-            
+
             # Wrap single env outputs back into lists for consistency
             if not is_vectorized:
                 next_obs = [next_obs]
@@ -151,7 +151,7 @@ class PPO():
                 terminated = [terminated]
                 truncated = [truncated]
                 info = [info]
-            
+
             trajectories["obs"].append(obs if is_vectorized else obs[0])
             trajectories["action"].append(actions)
             trajectories["reward"].append(reward if is_vectorized else reward[0])
@@ -160,7 +160,7 @@ class PPO():
             trajectories["truncated"].append(truncated if is_vectorized else truncated[0])
             trajectories["info"].append(info)
             trajectories["log_prob"].append(log_probs)
-    
+
             if (is_vectorized and np.all(terminated)) or (not is_vectorized and terminated[0]):
                 break
             
@@ -273,24 +273,22 @@ class PPO():
         print(f"Policy loss: {policy_loss.item()}")
 
     def update_value_network(self, trajectories, gamma):
-
-        # Define MSE Loss for regression used in Value Function Network
         value_loss_function = nn.MSELoss()
-        rewards_arr = np.stack(trajectories["reward"])   # shape (T,) or (T, N)
-        obs_arr     = np.stack(trajectories["obs"])      # shape (T, obs_dim) or (T, N, obs_dim)
-        if rewards_arr.ndim == 1:
-            n_trajectories = 1
-        else:
-            n_trajectories = rewards_arr.shape[1]
+        rewards_arr = np.stack(trajectories["reward"])
+        obs_arr = np.stack(trajectories["obs"])
 
+        if rewards_arr.ndim == 1:
+            rewards_arr = rewards_arr[:, np.newaxis]  # Make (T, 1)
+            obs_arr = obs_arr[:, np.newaxis, :]  # Make (T, 1, obs_dim)
+
+        n_trajectories = rewards_arr.shape[1]
 
         # Optimization loop
+        epoch_losses = []
         for epoch in range(self.optimization_epochs):
-        
-            # Shuffle trajectory order
             traj_indices = torch.randperm(n_trajectories).tolist()
+            batch_losses = []
 
-            # Process trajectories in batches
             for start_idx in range(0, n_trajectories, self.mini_batch_size):
                 end_idx = min(start_idx + self.mini_batch_size, n_trajectories)
                 batch_traj_indices = traj_indices[start_idx:end_idx]
@@ -298,43 +296,39 @@ class PPO():
                 batch_obs_list = []
                 batch_returns_list = []
 
-                # Process each trajectory in the batch
                 for idx in batch_traj_indices:
-                
-                    if rewards_arr.ndim == 1:
-                        traj_rewards = torch.tensor(rewards_arr, dtype=torch.float32).view(-1, 1).to(self.device)
-                        traj_obs = torch.from_numpy(obs_arr).float().to(self.device)
-                    else:
-                        traj_rewards = torch.tensor(rewards_arr[:, idx], dtype=torch.float32).view(-1, 1).to(self.device)
-                        traj_obs = torch.from_numpy(obs_arr[:, idx]).float().to(self.device)
+                    traj_rewards = torch.tensor(rewards_arr[:, idx], dtype=torch.float32).unsqueeze(1).to(self.device)
+                    traj_obs = torch.from_numpy(obs_arr[:, idx]).float().to(self.device)
 
-                    # Calculate discounted rewards (returns) for this trajectory
+                    # Calculate discounted returns
                     discounted_rewards = torch.zeros_like(traj_rewards)
-                    current_discounted_reward = 0.0
+                    current_return = 0.0
 
                     for t in reversed(range(traj_rewards.shape[0])):
-                        current_discounted_reward = traj_rewards[t] + gamma * current_discounted_reward
-                        discounted_rewards[t] = current_discounted_reward
+                        current_return = traj_rewards[t].item() + gamma * current_return
+                        discounted_rewards[t] = current_return
 
                     batch_obs_list.append(traj_obs)
                     batch_returns_list.append(discounted_rewards)
 
-                # Concatenate all trajectories in this batch
                 batch_obs = torch.cat(batch_obs_list, dim=0)
                 batch_returns = torch.cat(batch_returns_list, dim=0)
 
-                # Predict values for current network parameters
-                predicted_values = self.value_function(batch_obs)
+                # Normalize returns (optional but recommended)
+                batch_returns = (batch_returns - batch_returns.mean()) / (batch_returns.std() + 1e-8)
 
-                # Calculate loss
+                predicted_values = self.value_function(batch_obs)
                 value_loss = value_loss_function(predicted_values, batch_returns.detach())
 
-                # Backpropagation
                 self.value_optimizer.zero_grad()
                 value_loss.backward()
                 self.value_optimizer.step()
 
-        print(f"Value Function Loss: {value_loss.item()}")
+                batch_losses.append(value_loss.item())
+
+            epoch_losses.append(np.mean(batch_losses))
+
+        print(f"Value Function Loss: {np.mean(epoch_losses):.4f}")
 
     def set_mode(self, mode: str):
         self.policy.mode = mode

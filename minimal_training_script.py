@@ -2,18 +2,18 @@ import gymnasium as gym
 from PPO_Implementation import PPO
 from ValueNetwork import ValueNetwork
 from PolicyNetwork import PolicyNetwork
-from gymnasium.vector import AsyncVectorEnv
+from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 import torch
 import torch.nn as nn
 
-#envs = gym.make("CartPole-v1", render_mode="human")
-n_envs = 4
-envs = AsyncVectorEnv([lambda: gym.make("CartPole-v1") for _ in range(n_envs)])
+#envs = gym.make("Pendulum-v1", render_mode="human")
+n_envs = 30
+envs = AsyncVectorEnv([lambda: gym.make("Pendulum-v1") for _ in range(n_envs)])
 
-obs_space = envs.observation_space
-act_space = envs.action_space
-#obs_space = envs.single_observation_space
-#act_space = envs.single_action_space
+#obs_space = envs.observation_space
+#act_space = envs.action_space
+obs_space = envs.single_observation_space
+act_space = envs.single_action_space
 
 if isinstance(obs_space, gym.spaces.Discrete):
     in_features = obs_space.n
@@ -39,31 +39,36 @@ value_hidden_two = nn.Linear(num_hidden, num_hidden)
 value_hidden_layers = [value_hidden_one, value_relu, value_hidden_two]
 value_network = ValueNetwork(obs_space, value_hidden_layers)
 
-optimizer_args = {"optimization_epochs": 10,
-                  #"mini_batch_size": 16,
+optimizer_args = {"optimization_epochs": 20,
+                  "mini_batch_size": 32,
+                  "adam_stepsize": 3e-4
                   }
 
-ppo_test = PPO(envs, policy_network, value_network, optimizer_args)
+#ppo_test = PPO(envs, policy_network, value_network, optimizer_args)
+ppo_test = PPO(env=envs, optimizer_args=optimizer_args)
 
 gamma = 0.99
 gae_lambda = 0.95
-horizon = 2000
-iterations = 5
+horizon = 500
+iterations = 3
 
 ppo_test.set_mode("train")
 ppo_test.train(gamma, gae_lambda, horizon, iterations)
-#ppo_test.load_minimal_model("2025-11-26_18-24-26")
+#ppo_test.load_minimal_model("2025-11-27_12-00-07")
 ppo_test.set_mode("deploy")
 
 ppo_test.save_minimal_model()
 
-render_env = gym.make("CartPole-v1", render_mode="human")
+render_env = gym.make("Pendulum-v1", render_mode="human")
 obs, _ = render_env.reset()
 while True:
-    action = ppo_test.policy.sample_probabilistic_action([obs])
+    #action = ppo_test.policy.sample_probabilistic_action([obs])
     #action = ppo_test.policy.get_deterministic_argmax_action([obs])
-    next_obs, reward, terminated, truncated, info = render_env.step(action[0][0]) # For vec envs
+    action = ppo_test.policy.get_deterministic_argmax_action(obs)
+    #action = ppo_test.policy.sample_probabilistic_action(obs)
+    #next_obs, reward, terminated, truncated, info = render_env.step(action[0][0]) # For vec envs
     #next_obs, reward, terminated, truncated, info = render_env.step(action.item()) # For single envs
+    next_obs, reward, terminated, truncated, info = render_env.step(action)
     done = terminated | truncated
     if done:
         obs, info = render_env.reset()
