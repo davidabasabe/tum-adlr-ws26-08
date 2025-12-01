@@ -81,7 +81,7 @@ class PPO():
         self.optimization_epochs = optimizer_args.get("epochs", default_epochs) \
             if optimizer_args is not None else default_epochs
         self.optimizer = optim.Adam(self.policy.parameters(), lr=self.adam_stepsize, )
-        self.value_optimizer = optim.Adam(self.value_function.parameters(), lr=self.adam_stepsize) # Initially separate into a different optimiser that for now uses the same parameter values as the policy one
+        self.value_optimizer = optim.Adam(self.value_function.parameters(), lr=self.adam_stepsize)
         self.mode = mode
         self.set_mode(mode)
         # TODO: unterscheidung zwischen optimizer args für policy opt und value opt
@@ -93,12 +93,24 @@ class PPO():
     def train(self, gamma, gae_lambda, horizon, iterations):
         for iteration in range(iterations):
             print(f"Now training iteration {iteration + 1} out of {iterations}...")
-            advantage_estimates_of_actor = []
             trajectories = self.run_policy_in_env(horizon)
+            
+            obs_arr = np.stack(trajectories["obs"])
+            next_obs_arr = np.stack(trajectories["next_obs"])
+            
+            with torch.no_grad():
+                obs_tensor = torch.from_numpy(obs_arr).float().to(self.device)
+                next_obs_tensor = torch.from_numpy(next_obs_arr).float().to(self.device)
+                
+                values = self.value_function(obs_tensor).cpu().numpy()
+                next_values = self.value_function(next_obs_tensor).cpu().numpy()
+            
+            trajectories["values"] = values # Storing values to freeze them for advantage estimation BEFORE updating either policy or value networt
+            trajectories["next_values"] = next_values
+            
             advantage_estimates_of_actor = self.advantage_estimates(trajectories, gamma, gae_lambda)
-            self.update_policy(trajectories, advantage_estimates_of_actor) #This corresponds to 'optimize surrogate' and 'theta_old := theta'
+            self.update_policy(trajectories, advantage_estimates_of_actor)
             self.update_value_network(trajectories, gamma)
-            #TODO for later: do we need to be able to give loss as argument?
 
 
             #TODO: Can we run actors in parallel?
@@ -178,31 +190,24 @@ class PPO():
         return trajectories
 
     def advantage_estimates(self, trajectories, gamma, gae_lambda):
-        # Convert numpy arrays to torch tensors first
-        obs        = torch.from_numpy(np.stack(trajectories["obs"])).float().to(self.device)         # [T, N, obs_dim]
-        rewards    = torch.tensor(np.array(trajectories["reward"]), dtype=torch.float32).to(self.device)      # [T, N]
-        actions    = torch.tensor(np.array(trajectories["action"]), dtype=torch.int64).to(self.device)        # [T, N]
-        next_obs   = torch.from_numpy(np.stack(trajectories["next_obs"])).float().to(self.device)   # [T, N, obs_dim]
-        terminated = torch.tensor(np.array(trajectories["terminated"]), dtype=torch.bool).to(self.device)     # [T, N]
-        truncated  = torch.tensor(np.array(trajectories["truncated"]), dtype=torch.bool).to(self.device)      # [T, N]
+        rewards = torch.tensor(np.array(trajectories["reward"]), dtype=torch.float32).to(self.device)
+        terminated = torch.tensor(np.array(trajectories["terminated"]), dtype=torch.bool).to(self.device)
         
-        V      = self.value_function(obs)       # [T, N, 1] or [T, N]
-        V_next = self.value_function(next_obs)  # [T, N, 1] or [T, N]
+        V = torch.from_numpy(trajectories["values"]).float().to(self.device).squeeze(-1)
+        V_next = torch.from_numpy(trajectories["next_values"]).float().to(self.device).squeeze(-1)
         
-        # no bootstrap after true terminal transitions
         V_next[terminated] = 0.0
         
-        delta = rewards + gamma * V_next.squeeze(-1) - V.squeeze(-1)  # [T, N]
+        delta = rewards + gamma * V_next - V
         
         T = len(trajectories["reward"])
         
-        advantages = torch.zeros_like(delta)  # [T, N]
+        advantages = torch.zeros_like(delta)
         
-        #gae = 0.0
         gae = torch.zeros(delta.shape[1] if delta.ndim > 1 else 1, device=self.device)
         # TODO: prove/check this recursive formulation of the advantages
         for t in reversed(range(T)):
-            mask = 1.0 - terminated[t].float()   # [N]
+            mask = 1.0 - terminated[t].float()
             gae = delta[t] + gamma * gae_lambda * mask * gae
             advantages[t] = gae
         
@@ -211,10 +216,10 @@ class PPO():
 
     def update_policy(self, trajectories, advantages, clip_epsilon=0.2):
         # Convert lists to tensors / arrays
-        obs_arr      = np.stack(trajectories["obs"])        # [T, obs_dim] or [T, N, obs_dim]
-        actions_arr  = np.stack(trajectories["action"])    # [T,] or [T, N]
-        old_logp_arr = np.stack([lp.detach().cpu().numpy() for lp in trajectories["log_prob"]])  # [T,] or [T, N]
-        advantages_arr = np.array([adv.detach().cpu().numpy() for adv in advantages])             # [T,] or [T, N]
+        obs_arr      = np.stack(trajectories["obs"])
+        actions_arr  = np.stack(trajectories["action"])
+        old_logp_arr = np.stack([lp.detach().cpu().numpy() for lp in trajectories["log_prob"]])
+        advantages_arr = np.array([adv.detach().cpu().numpy() for adv in advantages])
 
         obs     = torch.from_numpy(obs_arr).float().to(self.device)
         actions = torch.from_numpy(actions_arr).float().to(self.device)
@@ -222,14 +227,16 @@ class PPO():
         advantages = torch.from_numpy(advantages_arr).float().to(self.device)
 
         # Flatten time × env dimension for vectorized environments
-        if obs.ndim == 3:  # [T, N, obs_dim]
+        if obs.ndim == 3:
             T, N, D = obs.shape
             obs         = obs.reshape(T * N, D)
             actions     = actions.reshape(T * N, -1)
             old_log_probs = old_log_probs.reshape(T * N)
             advantages  = advantages.reshape(T * N)
         else:
-            T = obs.shape[0]  # single-env
+            T = obs.shape[0]
+
+        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8) # Normalising advantages
 
         # slice trajectories into batches over flattened time/env dimension
         indices = torch.randperm(obs.shape[0], device=self.device)
@@ -268,6 +275,7 @@ class PPO():
                 # compute gradient and call optimizer step
                 self.optimizer.zero_grad()
                 policy_loss.backward()
+                #torch.nn.utils.clip_grad_norm_(self.policy.parameters(), max_norm=0.5)
                 self.optimizer.step()
 
         print(f"Policy loss: {policy_loss.item()}")
@@ -278,8 +286,8 @@ class PPO():
         obs_arr = np.stack(trajectories["obs"])
 
         if rewards_arr.ndim == 1:
-            rewards_arr = rewards_arr[:, np.newaxis]  # Make (T, 1)
-            obs_arr = obs_arr[:, np.newaxis, :]  # Make (T, 1, obs_dim)
+            rewards_arr = rewards_arr[:, np.newaxis]
+            obs_arr = obs_arr[:, np.newaxis, :]
 
         n_trajectories = rewards_arr.shape[1]
 
@@ -314,14 +322,12 @@ class PPO():
                 batch_obs = torch.cat(batch_obs_list, dim=0)
                 batch_returns = torch.cat(batch_returns_list, dim=0)
 
-                # Normalize returns (optional but recommended)
-                batch_returns = (batch_returns - batch_returns.mean()) / (batch_returns.std() + 1e-8)
-
                 predicted_values = self.value_function(batch_obs)
                 value_loss = value_loss_function(predicted_values, batch_returns.detach())
 
                 self.value_optimizer.zero_grad()
                 value_loss.backward()
+                #torch.nn.utils.clip_grad_norm_(self.value_function.parameters(), max_norm=0.5)
                 self.value_optimizer.step()
 
                 batch_losses.append(value_loss.item())
@@ -358,8 +364,8 @@ class PPO():
             "policy_optimizer": self.optimizer.state_dict(),
             "value_optimizer": self.value_optimizer.state_dict(),
             "epoch": current_epoch,
-            "step": current_step,          # optional
-            "other_info": {"gamma": gamma} # optional
+            "step": current_step,
+            "other_info": {"gamma": gamma}
         }
 
         torch.save(checkpoint, f"models/{timestamp}/checkpoints/ppo_checkpoint_{current_epoch + 1}.pth")
@@ -384,12 +390,3 @@ class PPO():
         step = checkpoint["step"]
 
         return epoch, step
-
-
-
-
-
-
-        
-
-

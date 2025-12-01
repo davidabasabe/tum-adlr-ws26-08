@@ -200,7 +200,7 @@ class PolicyNetwork(nn.Module):
         device = next(self.parameters()).device
         if not torch.is_tensor(observation):
             observation = torch.tensor(observation, dtype=torch.float32)
-        observation.to(device)
+        observation = observation.to(device)
 
         # Add batch dimension if single observation
         single_env = False
