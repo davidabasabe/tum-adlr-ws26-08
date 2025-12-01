@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 
 #envs = gym.make("LunarLander-v3", render_mode="human")
-n_envs = 30
+n_envs = 40
 envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3") for _ in range(n_envs)])
 
 #obs_space = envs.observation_space
@@ -51,26 +51,21 @@ ppo_test = PPO(env=envs, optimizer_args=optimizer_args)
 
 gamma = 0.99
 gae_lambda = 0.95
-horizon = 500
-iterations = 10
+horizon = 1000
+iterations = 50
 
-#ppo_test.set_mode("train")
-#ppo_test.train(gamma, gae_lambda, horizon, iterations)
-ppo_test.load_minimal_model("2025-12-01_17-53-05")
+ppo_test.set_mode("train")
+ppo_test.train(gamma, gae_lambda, horizon, iterations)
+#ppo_test.load_minimal_model("first_lunar_lander_policy")
 ppo_test.set_mode("deploy")
 
-#ppo_test.save_minimal_model()
+ppo_test.save_minimal_model()
 
 render_env = gym.make("LunarLander-v3", render_mode="human")
 obs, _ = render_env.reset()
 while True:
-    #action = ppo_test.policy.sample_probabilistic_action([obs])
-    action = ppo_test.policy.get_deterministic_argmax_action([obs])
-    #action = ppo_test.policy.get_deterministic_argmax_action(obs)
-    #action = ppo_test.policy.sample_probabilistic_action(obs)
-    #next_obs, reward, terminated, truncated, info = render_env.step(action[0][0]) # For vec envs
-    next_obs, reward, terminated, truncated, info = render_env.step(action.item()) # For single envs
-    #next_obs, reward, terminated, truncated, info = render_env.step(action)
+    action = ppo_test.policy.get_deterministic_argmax_action(obs)
+    next_obs, reward, terminated, truncated, info = render_env.step(action)
     done = terminated | truncated
     if done:
         obs, info = render_env.reset()

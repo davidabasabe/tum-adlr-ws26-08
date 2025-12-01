@@ -105,7 +105,7 @@ class PPO():
                 values = self.value_function(obs_tensor).cpu().numpy()
                 next_values = self.value_function(next_obs_tensor).cpu().numpy()
             
-            trajectories["values"] = values # Storing values to freeze them for advantage estimation BEFORE updating either policy or value networt
+            trajectories["values"] = values
             trajectories["next_values"] = next_values
             
             advantage_estimates_of_actor = self.advantage_estimates(trajectories, gamma, gae_lambda)
@@ -178,12 +178,12 @@ class PPO():
             
             obs = next_obs
 
-            rewards = np.stack(trajectories["reward"])
-            if rewards.ndim == 1:
-                rewards = rewards[:, None]
+        rewards = np.stack(trajectories["reward"])
+        if rewards.ndim == 1:
+            rewards = rewards[:, None]
 
-            total_return = rewards.sum()
-            mean_return = rewards.sum(axis=0).mean()
+        total_return = rewards.sum()
+        mean_return = rewards.sum(axis=0).mean()
 
         print(f"Total Rewards: {total_return}")
         print(f"Mean Rewards: {mean_return}")
@@ -222,7 +222,12 @@ class PPO():
         advantages_arr = np.array([adv.detach().cpu().numpy() for adv in advantages])
 
         obs     = torch.from_numpy(obs_arr).float().to(self.device)
-        actions = torch.from_numpy(actions_arr).float().to(self.device)
+        
+        if self.policy.action_type == "discrete":
+            actions = torch.from_numpy(actions_arr).long().to(self.device)
+        else:
+            actions = torch.from_numpy(actions_arr).float().to(self.device)
+            
         old_log_probs = torch.from_numpy(old_logp_arr).float().to(self.device)
         advantages = torch.from_numpy(advantages_arr).float().to(self.device)
 
@@ -230,7 +235,12 @@ class PPO():
         if obs.ndim == 3:
             T, N, D = obs.shape
             obs         = obs.reshape(T * N, D)
-            actions     = actions.reshape(T * N, -1)
+            
+            if self.policy.action_type == "discrete":
+                actions = actions.reshape(T * N)
+            else:
+                actions = actions.reshape(T * N, -1)
+                
             old_log_probs = old_log_probs.reshape(T * N)
             advantages  = advantages.reshape(T * N)
         else:
