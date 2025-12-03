@@ -40,10 +40,12 @@ class PPO():
             else:
                 in_features = obs_space.shape[0]
             policy_hidden_one = nn.Linear(in_features, num_hidden)
-            policy_relu = nn.ReLU()
+            policy_activation = nn.Tanh()
+            #policy_relu = nn.ReLU()
             policy_hidden_two = nn.Linear(num_hidden, num_hidden)
-            policy_relu_two = nn.ReLU()
-            hidden_layers = [policy_hidden_one, policy_relu, policy_hidden_two, policy_relu_two]
+            policy_activation_two = nn.Tanh()
+            #policy_relu_two = nn.ReLU()
+            hidden_layers = [policy_hidden_one, policy_activation, policy_hidden_two, policy_activation_two]
             initial_policy = PolicyNetwork(obs_space, act_space, hidden_layers)
 
         self.policy= initial_policy.to(self.device)

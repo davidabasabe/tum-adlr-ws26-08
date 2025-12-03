@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 
 #envs = gym.make("LunarLander-v3", render_mode="human")
-n_envs = 40
+n_envs = 20
 envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3") for _ in range(n_envs)])
 
 #obs_space = envs.observation_space
@@ -42,8 +42,8 @@ value_hidden_layers = [value_hidden_one, value_relu, value_hidden_two, value_rel
 value_network = ValueNetwork(obs_space, value_hidden_layers)
 
 optimizer_args = {"epochs": 20,
-                  "mini_batch_size": 32,
-                  "adam_stepsize": 3e-4
+                  "mini_batch_size": 128,
+                  "adam_stepsize": 3e-3
                   }
 
 #ppo_test = PPO(envs, policy_network, value_network, optimizer_args)
@@ -52,7 +52,7 @@ ppo_test = PPO(env=envs, optimizer_args=optimizer_args)
 gamma = 0.99
 gae_lambda = 0.95
 horizon = 1000
-iterations = 50
+iterations = 10
 
 ppo_test.set_mode("train")
 ppo_test.train(gamma, gae_lambda, horizon, iterations)
