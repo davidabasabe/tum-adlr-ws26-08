@@ -54,12 +54,12 @@ gae_lambda = 0.95
 horizon = 1000
 iterations = 10
 
-ppo_test.set_mode("train")
-ppo_test.train(gamma, gae_lambda, horizon, iterations)
-#ppo_test.load_minimal_model("first_lunar_lander_policy")
+#ppo_test.set_mode("train")
+#ppo_test.train(gamma, gae_lambda, horizon, iterations)
+ppo_test.load_minimal_model("2025-12-02_16-06-19")
 ppo_test.set_mode("deploy")
 
-ppo_test.save_minimal_model()
+#ppo_test.save_minimal_model()
 
 render_env = gym.make("LunarLander-v3", render_mode="human")
 obs, _ = render_env.reset()
