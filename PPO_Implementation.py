@@ -8,6 +8,7 @@ import numpy as np
 from pathlib import Path
 import time
 import os
+import wandb
 
 
 class PPO():
@@ -17,10 +18,17 @@ class PPO():
             optimizer_args=None,
             initial_policy=None,
             value_function=None,
-            mode: str = "deploy"
+            mode: str = "deploy",
+            use_wandb: bool = False,
+            wandb_config: dict = None,
+            save_best: bool = True
             ):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.env = env
+        self.use_wandb = use_wandb
+        self.highest_mean_reward = -np.inf
+        self.timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+        self.save_best = save_best
         
         # get obs and action space
         if hasattr(env, "single_observation_space"):
@@ -40,11 +48,11 @@ class PPO():
             else:
                 in_features = obs_space.shape[0]
             policy_hidden_one = nn.Linear(in_features, num_hidden)
-            policy_activation = nn.Tanh()
-            #policy_relu = nn.ReLU()
+            #policy_activation = nn.Tanh()
+            policy_activation = nn.ReLU()
             policy_hidden_two = nn.Linear(num_hidden, num_hidden)
-            policy_activation_two = nn.Tanh()
-            #policy_relu_two = nn.ReLU()
+            #policy_activation_two = nn.Tanh()
+            policy_activation_two = nn.ReLU()
             hidden_layers = [policy_hidden_one, policy_activation, policy_hidden_two, policy_activation_two]
             initial_policy = PolicyNetwork(obs_space, act_space, hidden_layers)
 
@@ -84,10 +92,24 @@ class PPO():
             if optimizer_args is not None else default_epochs
         self.optimizer = optim.Adam(self.policy.parameters(), lr=self.adam_stepsize, )
         self.value_optimizer = optim.Adam(self.value_function.parameters(), lr=self.adam_stepsize)
+
+        # Initialize W&B if enabled
+        if self.use_wandb and wandb_config is not None:
+            wandb.init(**wandb_config)
+            # Log hyperparameters
+            wandb.config.update({
+                "device": str(self.device),
+                "optimizer_args": optimizer_args
+            })
+        
         self.mode = mode
         self.set_mode(mode)
         # TODO: unterscheidung zwischen optimizer args für policy opt und value opt
         
+        # W&B: Watch models (ONLY W&B ADDITION HERE)
+        if self.use_wandb:
+            wandb.watch(self.policy, log='all', log_freq=100)
+            wandb.watch(self.value_function, log='all', log_freq=100)
 
 
     # TODO: think about stopping criterion (probably its better to be able to give one than only regulating via max_iterations) -> from paper: If the mean KL-divergence of the new policy from the old grows beyond a threshold, we stop taking gradient steps.
@@ -95,7 +117,7 @@ class PPO():
     def train(self, gamma, gae_lambda, horizon, iterations):
         for iteration in range(iterations):
             print(f"Now training iteration {iteration + 1} out of {iterations}...")
-            trajectories = self.run_policy_in_env(horizon)
+            trajectories = self.run_policy_in_env(horizon, iteration) 
             
             obs_arr = np.stack(trajectories["obs"])
             next_obs_arr = np.stack(trajectories["next_obs"])
@@ -111,14 +133,14 @@ class PPO():
             trajectories["next_values"] = next_values
             
             advantage_estimates_of_actor = self.advantage_estimates(trajectories, gamma, gae_lambda)
-            self.update_policy(trajectories, advantage_estimates_of_actor)
-            self.update_value_network(trajectories, gamma)
+            self.update_policy(trajectories, advantage_estimates_of_actor, iteration=iteration)  
+            self.update_value_network(trajectories, gamma, iteration) 
 
 
             #TODO: Can we run actors in parallel?
             #TODO: What about the horizon? It seems pretty critical to make it a very high value
     
-    def run_policy_in_env(self, horizon):
+    def run_policy_in_env(self, horizon, iteration=None):  # ONLY CHANGE: added iteration parameter
         """
         Returns trajectories and log_probs of the actions taken
 
@@ -146,11 +168,12 @@ class PPO():
             "terminated": [],
             "truncated": [],
             "info": [],
-            "log_prob": []
+            "log_prob": [],
+            "entropies": []
         }
 
         for t in range(horizon):
-            actions, log_probs = self.policy.sample_probabilistic_action(obs)
+            actions, log_probs, entropies = self.policy.sample_probabilistic_action(obs)
 
             # For single env, extract the single action
             if not is_vectorized:
@@ -174,6 +197,7 @@ class PPO():
             trajectories["truncated"].append(truncated if is_vectorized else truncated[0])
             trajectories["info"].append(info)
             trajectories["log_prob"].append(log_probs)
+            trajectories["entropies"].append(entropies)
 
             if (is_vectorized and np.all(terminated)) or (not is_vectorized and terminated[0]):
                 break
@@ -189,6 +213,23 @@ class PPO():
 
         print(f"Total Rewards: {total_return}")
         print(f"Mean Rewards: {mean_return}")
+
+        if self.save_best and mean_return > self.highest_mean_reward:
+            self.highest_mean_reward = mean_return
+            self.save_minimal_model('best_performance')
+            print(f"Saving new best model with mean rewards: {mean_return}")
+        
+        # W&B LOGGING
+        if self.use_wandb and iteration is not None:
+            wandb.log({
+                "rollout/total_return": float(total_return),
+                "rollout/mean_return": float(mean_return),
+                "rollout/max_return": float(rewards.sum(axis=0).max()),
+                "rollout/min_return": float(rewards.sum(axis=0).min()),
+                "rollout/horizon_steps": len(trajectories["reward"]),
+                "iteration": iteration
+            })
+        
         return trajectories
 
     def advantage_estimates(self, trajectories, gamma, gae_lambda):
@@ -216,12 +257,13 @@ class PPO():
         return advantages
 
 
-    def update_policy(self, trajectories, advantages, clip_epsilon=0.2):
+    def update_policy(self, trajectories, advantages, clip_epsilon=0.2, entropy_coeff=0.02, iteration=None):  # ONLY CHANGE: added iteration parameter
         # Convert lists to tensors / arrays
         obs_arr      = np.stack(trajectories["obs"])
         actions_arr  = np.stack(trajectories["action"])
         old_logp_arr = np.stack([lp.detach().cpu().numpy() for lp in trajectories["log_prob"]])
         advantages_arr = np.array([adv.detach().cpu().numpy() for adv in advantages])
+        entropies_arr = np.stack([ent.detach().cpu().numpy() for ent in trajectories["entropies"]])
 
         obs     = torch.from_numpy(obs_arr).float().to(self.device)
         
@@ -232,6 +274,7 @@ class PPO():
             
         old_log_probs = torch.from_numpy(old_logp_arr).float().to(self.device)
         advantages = torch.from_numpy(advantages_arr).float().to(self.device)
+        entropies = torch.from_numpy(entropies_arr).float().to(self.device)
 
         # Flatten time × env dimension for vectorized environments
         if obs.ndim == 3:
@@ -245,6 +288,11 @@ class PPO():
                 
             old_log_probs = old_log_probs.reshape(T * N)
             advantages  = advantages.reshape(T * N)
+
+            if self.policy.action_type == "continuous":
+                entropies = entropies.reshape(T * N, -1)  # (T*N, action_dim)
+            else:
+                entropies = entropies.reshape(T * N)  # (T*N,)
         else:
             T = obs.shape[0]
 
@@ -252,6 +300,13 @@ class PPO():
 
         # slice trajectories into batches over flattened time/env dimension
         indices = torch.randperm(obs.shape[0], device=self.device)
+
+        # W&B TRACKING
+        all_policy_losses = []
+        all_ratios = []
+        all_clip_fractions = []
+        all_entropies = []
+        all_kl_divs = []
 
         # optimization loops
         for epoch in range(self.optimization_epochs):
@@ -265,6 +320,7 @@ class PPO():
                 actions_mb    = actions[mb_idx]
                 old_logp_mb   = old_log_probs[mb_idx]
                 advantages_mb = advantages[mb_idx]
+                entropies_mb = entropies[mb_idx]
 
                 # compute the actions logprobs under current parameters
                 new_logp_mb = self.policy.get_log_prob(obs_mb, actions_mb)
@@ -281,18 +337,43 @@ class PPO():
                 # take minimum of them
                 objective_array = torch.min(unclipped_obj, clipped_obj)
 
+                # compute entropy
+                if self.policy.action_type == "continuous":
+                    entropies_mb = entropies_mb.sum(dim=-1)
+                entropy_loss = entropies_mb.mean()
+
                 # compute loss ('-' because we maximize)
-                policy_loss = -objective_array.mean()
+                policy_loss = -objective_array.mean() - (entropy_coeff * entropy_loss)
 
                 # compute gradient and call optimizer step
                 self.optimizer.zero_grad()
                 policy_loss.backward()
-                #torch.nn.utils.clip_grad_norm_(self.policy.parameters(), max_norm=0.5)
+                torch.nn.utils.clip_grad_norm_(self.policy.parameters(), max_norm=0.5)
                 self.optimizer.step()
 
-        print(f"Policy loss: {policy_loss.item()}")
+                # W&B TRACKING - ONLY ADDITION
+                all_policy_losses.append(policy_loss.item())
+                all_ratios.append(ratio.mean().item())
+                all_entropies.append(entropy_loss.item())
+                clip_fraction = ((ratio < 1.0 - clip_epsilon) | (ratio > 1.0 + clip_epsilon)).float().mean().item()
+                all_clip_fractions.append(clip_fraction)
+                kl_div = (old_logp_mb - new_logp_mb).mean().item()
+                all_kl_divs.append(kl_div)
 
-    def update_value_network(self, trajectories, gamma):
+        print(f"Policy loss: {np.mean(all_policy_losses):.4f}")
+        
+        # W&B LOGGING
+        if self.use_wandb and iteration is not None:
+            wandb.log({
+                "train/policy_loss": np.mean(all_policy_losses),
+                "train/policy_ratio": np.mean(all_ratios),
+                "train/clip_fraction": np.mean(all_clip_fractions),
+                "train/entropy": np.mean(all_entropies),
+                "train/approx_kl": np.mean(all_kl_divs),
+                "iteration": iteration
+            })
+
+    def update_value_network(self, trajectories, gamma, iteration=None): 
         value_loss_function = nn.MSELoss()
         rewards_arr = np.stack(trajectories["reward"])
         obs_arr = np.stack(trajectories["obs"])
@@ -339,7 +420,7 @@ class PPO():
 
                 self.value_optimizer.zero_grad()
                 value_loss.backward()
-                #torch.nn.utils.clip_grad_norm_(self.value_function.parameters(), max_norm=0.5)
+                torch.nn.utils.clip_grad_norm_(self.value_function.parameters(), max_norm=0.5)
                 self.value_optimizer.step()
 
                 batch_losses.append(value_loss.item())
@@ -347,6 +428,13 @@ class PPO():
             epoch_losses.append(np.mean(batch_losses))
 
         print(f"Value Function Loss: {np.mean(epoch_losses):.4f}")
+        
+        # W&B LOGGING - ONLY ADDITION
+        if self.use_wandb and iteration is not None:
+            wandb.log({
+                "train/value_loss": np.mean(epoch_losses),
+                "iteration": iteration
+            })
 
     def set_mode(self, mode: str):
         self.policy.mode = mode
@@ -357,13 +445,27 @@ class PPO():
             self.policy.eval()
             self.value_function.eval()
 
-    def save_minimal_model(self):
-        timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+    def save_minimal_model(self, model_name: str = ''):
+        timestamp = self.timestamp
         directory = Path(f"models/{timestamp}")
         directory.mkdir(parents=True, exist_ok=True)
 
-        torch.save(self.policy.state_dict(), f"models/{timestamp}/policy.pth")
-        torch.save(self.value_function.state_dict(), f"models/{timestamp}/value_function.pth")
+        policy_name = 'policy.pth'
+        value_net_name = 'value_function.pth'
+
+        if model_name:
+            policy_name = model_name + '_policy.pth'
+            value_net_name = model_name + '_value_function.pth'
+
+        torch.save(self.policy.state_dict(), f"models/{timestamp}/{policy_name}")
+        torch.save(self.value_function.state_dict(), f"models/{timestamp}/{value_net_name}")
+        
+        # W&B: Save model as artifact
+        if self.use_wandb:
+            artifact = wandb.Artifact(f'model-{timestamp}', type='model')
+            artifact.add_file(f"models/{timestamp}/{policy_name}")
+            artifact.add_file(f"models/{timestamp}/{value_net_name}")
+            wandb.log_artifact(artifact)
 
     def save_model_checkpoint(self, current_epoch: int, current_step: int, gamma: float = 0.99):
         timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
@@ -382,9 +484,12 @@ class PPO():
 
         torch.save(checkpoint, f"models/{timestamp}/checkpoints/ppo_checkpoint_{current_epoch + 1}.pth")
 
-    def load_minimal_model(self, model_folder: str):
-        policy_model_str = f"models/{model_folder}/policy.pth"
-        value_fcn_model_str = f"models/{model_folder}/value_function.pth"
+    def load_minimal_model(self, model_folder: str, model_name: str = 'final_step'):
+        policy_name = model_name + '_policy.pth'
+        value_net_name = model_name + '_value_function.pth'
+
+        policy_model_str = f"models/{model_folder}/{policy_name}"
+        value_fcn_model_str = f"models/{model_folder}/{value_net_name}"
         self.policy.load_state_dict(torch.load(policy_model_str))
         self.value_function.load_state_dict(torch.load(value_fcn_model_str))
 
@@ -402,3 +507,7 @@ class PPO():
         step = checkpoint["step"]
 
         return epoch, step
+    
+    def finish_wandb(self):
+        if self.use_wandb:
+            wandb.finish()

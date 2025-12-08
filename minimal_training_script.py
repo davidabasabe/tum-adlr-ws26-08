@@ -5,13 +5,12 @@ from PolicyNetwork import PolicyNetwork
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 import torch
 import torch.nn as nn
+import wandb
 
-#envs = gym.make("LunarLander-v3", render_mode="human")
-n_envs = 20
-envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3") for _ in range(n_envs)])
+# Training with continuous action space
+n_envs = 100
+envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3", continuous=True) for _ in range(n_envs)])
 
-#obs_space = envs.observation_space
-#act_space = envs.action_space
 obs_space = envs.single_observation_space
 act_space = envs.single_action_space
 
@@ -41,32 +40,91 @@ value_relu_two = nn.ReLU()
 value_hidden_layers = [value_hidden_one, value_relu, value_hidden_two, value_relu_two]
 value_network = ValueNetwork(obs_space, value_hidden_layers)
 
-optimizer_args = {"epochs": 20,
-                  "mini_batch_size": 128,
-                  "adam_stepsize": 3e-3
-                  }
+optimizer_args = {
+    "epochs": 10,
+    "mini_batch_size": 256,
+    "adam_stepsize": 5e-4
+}
 
-#ppo_test = PPO(envs, policy_network, value_network, optimizer_args)
-ppo_test = PPO(env=envs, optimizer_args=optimizer_args)
-
-gamma = 0.99
+# Hyperparameters
+gamma = 0.97
 gae_lambda = 0.95
-horizon = 1000
-iterations = 10
+horizon = 750
+iterations = 50
 
-#ppo_test.set_mode("train")
-#ppo_test.train(gamma, gae_lambda, horizon, iterations)
-ppo_test.load_minimal_model("2025-12-02_16-06-19")
+# W&B Configuration
+wandb_config = {
+    "project": "ppo-lunar-lander",  # Change this to your project name
+    "name": "continuous-ppo-run",   # Run name
+    "config": {
+        # Training hyperparameters
+        "gamma": gamma,
+        "gae_lambda": gae_lambda,
+        "horizon": horizon,
+        "iterations": iterations,
+        "n_envs": n_envs,
+        
+        # Optimizer parameters
+        "learning_rate": optimizer_args["adam_stepsize"],
+        "mini_batch_size": optimizer_args["mini_batch_size"],
+        "optimization_epochs": optimizer_args["epochs"],
+        
+        # Network architecture
+        "num_hidden": num_hidden,
+        "hidden_layers": 2,
+        "activation": "ReLU",
+        
+        # Environment
+        "env_name": "LunarLander-v3",
+        "continuous": True,
+        
+        # PPO specific
+        "clip_epsilon": 0.2,
+        "entropy_coeff": 0.02,
+    },
+    "tags": ["PPO", "LunarLander", "Continuous"],
+    "notes": "PPO training on continuous LunarLander with vectorized environments"
+}
+
+# Initialize PPO with W&B
+ppo_test = PPO(
+    env=envs, 
+    optimizer_args=optimizer_args,
+    use_wandb=True,
+    wandb_config=wandb_config
+)
+
+ppo_test.set_mode("train")
+try:
+    ppo_test.train(gamma, gae_lambda, horizon, iterations)
+    ppo_test.save_minimal_model('final_step')
+finally:
+    # Always finish wandb even if training crashes
+    ppo_test.finish_wandb()
+
+#ppo_test.load_minimal_model("2025-12-08_10-55-47", model_name='best_performance')
 ppo_test.set_mode("deploy")
-
-#ppo_test.save_minimal_model()
-
-render_env = gym.make("LunarLander-v3", render_mode="human")
+render_env = gym.make("LunarLander-v3", render_mode="human", continuous=True)
 obs, _ = render_env.reset()
-while True:
-    action = ppo_test.policy.get_deterministic_argmax_action(obs)
-    next_obs, reward, terminated, truncated, info = render_env.step(action)
-    done = terminated | truncated
-    if done:
-        obs, info = render_env.reset()
-    render_env.render()
+
+eval_episodes = 10
+for episode in range(eval_episodes):
+    obs, _ = render_env.reset()
+    episode_reward = 0
+    done = False
+    
+    while not done:
+        action = ppo_test.policy.get_deterministic_argmax_action(obs)
+        next_obs, reward, terminated, truncated, info = render_env.step(action)
+        episode_reward += reward
+        done = terminated or truncated
+        
+        if done:
+            print(f"Episode {episode + 1}/{eval_episodes} - Reward: {episode_reward:.2f}")
+            obs, _ = render_env.reset()
+        else:
+            obs = next_obs
+        
+        render_env.render()
+
+render_env.close()

@@ -114,42 +114,53 @@ class PolicyNetwork(nn.Module):
             tuple(numpy.array, torch.Tensor):
                 - action: sampled action tensor
                 - log_prob: log probability of the sampled action
+                - entropies: tensor of entropies
         """
-        actions = []
-        log_probs = []
-        for state in states:
-            device = next(self.parameters()).device
-            if not torch.is_tensor(state):
-                state = np.array(state, dtype=np.float32)
-                state = torch.from_numpy(state)
+        device = next(self.parameters()).device
+    
+        # Convert to tensor
+        if not torch.is_tensor(states):
+            states = torch.from_numpy(np.array(states, dtype=np.float32))
+        states = states.to(device)
 
-            state.to(device)
+        # Ensure batch dimension
+        single_state = states.ndim == 1
+        if single_state:
+            states = states.unsqueeze(0)
 
-            if self.action_type == "continuous":
-                mean, std = self.forward(state)
-                dist = Normal(mean, std)
-                action = dist.sample()
-                log_prob = dist.log_prob(action).sum(dim=-1)
-                action = torch.clamp(action, self.action_lowerbounds, self.action_upperbounds) 
+        if self.action_type == "continuous":
+            mean, std = self.forward(states)
+            dist = Normal(mean, std)
+            actions = dist.sample()
+            log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
+            entropies = dist.entropy()
+            actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
 
-                action = action.detach().cpu().numpy()
+            actions = actions.detach().cpu().numpy()
+            log_probs = log_probs.detach()
+            entropies = entropies.detach()
 
-                log_probs.append(log_prob)
-                actions.append(action)
+        else:  # discrete
+            probs = self.forward(states)
+            dist = torch.distributions.Categorical(probs=probs)
+            actions = dist.sample()
+            log_probs = dist.log_prob(actions)
+            entropies = dist.entropy()
 
-            else: 
-                probs = self.forward(state)
-                dist = torch.distributions.Categorical(probs=probs)
-                action = dist.sample().item()
-                log_prob = dist.log_prob(torch.tensor(action, device=device))
+            actions = actions.detach().cpu().numpy()
+            log_probs = log_probs.detach()
+            entropies = entropies.detach()
 
-                log_probs.append(log_prob.detach())
-                actions.append(action)
+        # Remove batch dimension if single state
+        if single_state:
+            if self.action_type == "discrete":
+                actions = actions[0]
+            else:
+                actions = actions[0]
+            log_probs = log_probs[0]
+            entropies = entropies[0]
 
-        actions = np.array(actions)
-        log_probs = torch.tensor(log_probs) 
-
-        return actions, log_probs
+        return actions, log_probs, entropies
     
     def get_log_prob(self, state, action):
         device = next(self.parameters()).device
