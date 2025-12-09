@@ -50,7 +50,7 @@ optimizer_args = {
 gamma = 0.99
 gae_lambda = 0.95
 horizon = 1000
-iterations = 30
+iterations = 50
 
 # W&B Configuration
 wandb_config = {

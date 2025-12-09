@@ -29,11 +29,11 @@ ppo_test = PPO(
     wandb_config=None
 )
 
-ppo_test.load_minimal_model("almost_perfect_lunar_lander")
+ppo_test.load_minimal_model("2025-12-09_19-44-07")
 ppo_test.set_mode("deploy")
 obs, _ = render_env.reset()
 
-eval_episodes = 10
+eval_episodes = 20
 for episode in range(eval_episodes):
     obs, _ = render_env.reset()
     episode_reward = 0
