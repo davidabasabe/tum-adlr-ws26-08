@@ -29,7 +29,7 @@ ppo_test = PPO(
     wandb_config=None
 )
 
-ppo_test.load_minimal_model("2025-12-08_13-12-15", model_name='best_performance')
+ppo_test.load_minimal_model("almost_perfect_lunar_lander")
 ppo_test.set_mode("deploy")
 obs, _ = render_env.reset()
 

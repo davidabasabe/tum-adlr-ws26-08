@@ -114,7 +114,7 @@ class PPO():
 
     # TODO: think about stopping criterion (probably its better to be able to give one than only regulating via max_iterations) -> from paper: If the mean KL-divergence of the new policy from the old grows beyond a threshold, we stop taking gradient steps.
     
-    def train(self, gamma, gae_lambda, horizon, iterations):
+    def train(self, gamma, gae_lambda, horizon, iterations, target_kl=0.015):
         for iteration in range(iterations):
             print(f"Now training iteration {iteration + 1} out of {iterations}...")
             trajectories = self.run_policy_in_env(horizon, iteration) 
@@ -133,9 +133,13 @@ class PPO():
             trajectories["next_values"] = next_values
             
             advantage_estimates_of_actor = self.advantage_estimates(trajectories, gamma, gae_lambda)
-            self.update_policy(trajectories, advantage_estimates_of_actor, iteration=iteration)  
-            self.update_value_network(trajectories, gamma, iteration) 
 
+            # Calculate value targets using GAE (advantages + values)
+            values_tensor = torch.from_numpy(trajectories["values"]).squeeze(-1).to(self.device)
+            value_targets = advantage_estimates_of_actor + values_tensor
+
+            self.update_policy(trajectories, advantage_estimates_of_actor, iteration=iteration, target_kl=target_kl)  
+            self.update_value_network(trajectories, value_targets, iteration=iteration)
 
             #TODO: Can we run actors in parallel?
             #TODO: What about the horizon? It seems pretty critical to make it a very high value
@@ -208,11 +212,16 @@ class PPO():
         if rewards.ndim == 1:
             rewards = rewards[:, None]
 
-        total_return = rewards.sum()
-        mean_return = rewards.sum(axis=0).mean()
+        # Calculate per-environment episode returns
+        episode_returns = rewards.sum(axis=0)  # Shape: (n_envs,)
 
-        print(f"Total Rewards: {total_return}")
-        print(f"Mean Rewards: {mean_return}")
+        mean_return = episode_returns.mean()
+        max_return = episode_returns.max()
+        min_return = episode_returns.min()
+        std_return = episode_returns.std()
+
+        print(f"Mean Episode Return: {mean_return:.2f} (±{std_return:.2f})")
+        print(f"Return Range: [{min_return:.2f}, {max_return:.2f}]")
 
         if self.save_best and mean_return > self.highest_mean_reward:
             self.highest_mean_reward = mean_return
@@ -222,12 +231,12 @@ class PPO():
         # W&B LOGGING
         if self.use_wandb and iteration is not None:
             wandb.log({
-                "rollout/total_return": float(total_return),
                 "rollout/mean_return": float(mean_return),
-                "rollout/max_return": float(rewards.sum(axis=0).max()),
-                "rollout/min_return": float(rewards.sum(axis=0).min()),
-                "rollout/horizon_steps": len(trajectories["reward"]),
-                "iteration": iteration
+            "rollout/max_return": float(max_return),
+            "rollout/min_return": float(min_return),
+            "rollout/std_return": float(std_return),
+            "rollout/horizon_steps": len(trajectories["reward"]),
+            "iteration": iteration
             })
         
         return trajectories
@@ -257,7 +266,7 @@ class PPO():
         return advantages
 
 
-    def update_policy(self, trajectories, advantages, clip_epsilon=0.2, entropy_coeff=0.02, iteration=None):  # ONLY CHANGE: added iteration parameter
+    def update_policy(self, trajectories, advantages, clip_epsilon=0.2, entropy_coeff=0.01, iteration=None, target_kl=0.015):
         # Convert lists to tensors / arrays
         obs_arr      = np.stack(trajectories["obs"])
         actions_arr  = np.stack(trajectories["action"])
@@ -266,12 +275,12 @@ class PPO():
         entropies_arr = np.stack([ent.detach().cpu().numpy() for ent in trajectories["entropies"]])
 
         obs     = torch.from_numpy(obs_arr).float().to(self.device)
-        
+
         if self.policy.action_type == "discrete":
             actions = torch.from_numpy(actions_arr).long().to(self.device)
         else:
             actions = torch.from_numpy(actions_arr).float().to(self.device)
-            
+
         old_log_probs = torch.from_numpy(old_logp_arr).float().to(self.device)
         advantages = torch.from_numpy(advantages_arr).float().to(self.device)
         entropies = torch.from_numpy(entropies_arr).float().to(self.device)
@@ -280,23 +289,23 @@ class PPO():
         if obs.ndim == 3:
             T, N, D = obs.shape
             obs         = obs.reshape(T * N, D)
-            
+
             if self.policy.action_type == "discrete":
                 actions = actions.reshape(T * N)
             else:
                 actions = actions.reshape(T * N, -1)
-                
+
             old_log_probs = old_log_probs.reshape(T * N)
             advantages  = advantages.reshape(T * N)
 
             if self.policy.action_type == "continuous":
-                entropies = entropies.reshape(T * N, -1)  # (T*N, action_dim)
+                entropies = entropies.reshape(T * N, -1)
             else:
-                entropies = entropies.reshape(T * N)  # (T*N,)
+                entropies = entropies.reshape(T * N)
         else:
             T = obs.shape[0]
 
-        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8) # Normalising advantages
+        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
 
         # slice trajectories into batches over flattened time/env dimension
         indices = torch.randperm(obs.shape[0], device=self.device)
@@ -307,6 +316,9 @@ class PPO():
         all_clip_fractions = []
         all_entropies = []
         all_kl_divs = []
+
+        # Early stopping flag
+        early_stopped = False
 
         # optimization loops
         for epoch in range(self.optimization_epochs):
@@ -351,7 +363,7 @@ class PPO():
                 torch.nn.utils.clip_grad_norm_(self.policy.parameters(), max_norm=0.5)
                 self.optimizer.step()
 
-                # W&B TRACKING - ONLY ADDITION
+                # Track metrics
                 all_policy_losses.append(policy_loss.item())
                 all_ratios.append(ratio.mean().item())
                 all_entropies.append(entropy_loss.item())
@@ -360,8 +372,17 @@ class PPO():
                 kl_div = (old_logp_mb - new_logp_mb).mean().item()
                 all_kl_divs.append(kl_div)
 
-        print(f"Policy loss: {np.mean(all_policy_losses):.4f}")
-        
+                # Early stopping based on KL divergence
+                #if kl_div > target_kl:
+                #    print(f"Early stopping at epoch {epoch+1} due to KL={kl_div:.4f} > {target_kl}")
+                #    early_stopped = True
+                #    break
+                
+            #if early_stopped:
+            #    break
+
+        print(f"Policy loss: {np.mean(all_policy_losses):.4f}, KL: {np.mean(all_kl_divs):.6f}")
+
         # W&B LOGGING
         if self.use_wandb and iteration is not None:
             wandb.log({
@@ -370,54 +391,60 @@ class PPO():
                 "train/clip_fraction": np.mean(all_clip_fractions),
                 "train/entropy": np.mean(all_entropies),
                 "train/approx_kl": np.mean(all_kl_divs),
+                "train/early_stopped": early_stopped,
                 "iteration": iteration
             })
 
-    def update_value_network(self, trajectories, gamma, iteration=None): 
+    def update_value_network(self, trajectories, value_targets, iteration=None):
+        """
+        Updated to use GAE-based value targets instead of raw returns
+        """
         value_loss_function = nn.MSELoss()
-        rewards_arr = np.stack(trajectories["reward"])
         obs_arr = np.stack(trajectories["obs"])
 
-        if rewards_arr.ndim == 1:
-            rewards_arr = rewards_arr[:, np.newaxis]
+        # Handle single vs vectorized envs
+        if obs_arr.ndim == 2:
             obs_arr = obs_arr[:, np.newaxis, :]
 
-        n_trajectories = rewards_arr.shape[1]
+        T, N, D = obs_arr.shape
+
+        # Convert value_targets to numpy if it's a tensor
+        if torch.is_tensor(value_targets):
+            value_targets_arr = value_targets.detach().cpu().numpy()
+        else:
+            value_targets_arr = value_targets
+
+        # Reshape value targets to match obs shape
+        if value_targets_arr.ndim == 1:
+            value_targets_arr = value_targets_arr.reshape(T, N)
+
+        # Flatten time×env dimension for proper batching
+        obs_flat = obs_arr.reshape(T * N, D)
+        targets_flat = value_targets_arr.reshape(T * N)
+
+        obs_tensor = torch.from_numpy(obs_flat).float().to(self.device)
+        targets_tensor = torch.from_numpy(targets_flat).float().to(self.device)
 
         # Optimization loop
         epoch_losses = []
         for epoch in range(self.optimization_epochs):
-            traj_indices = torch.randperm(n_trajectories).tolist()
+            # Shuffle indices for each epoch
+            indices = torch.randperm(T * N, device=self.device)
             batch_losses = []
 
-            for start_idx in range(0, n_trajectories, self.mini_batch_size):
-                end_idx = min(start_idx + self.mini_batch_size, n_trajectories)
-                batch_traj_indices = traj_indices[start_idx:end_idx]
+            for start in range(0, T * N, self.mini_batch_size):
+                end = min(start + self.mini_batch_size, T * N)
+                mb_idx = indices[start:end]
 
-                batch_obs_list = []
-                batch_returns_list = []
+                # Get mini-batch
+                batch_obs = obs_tensor[mb_idx]
+                batch_targets = targets_tensor[mb_idx]
 
-                for idx in batch_traj_indices:
-                    traj_rewards = torch.tensor(rewards_arr[:, idx], dtype=torch.float32).unsqueeze(1).to(self.device)
-                    traj_obs = torch.from_numpy(obs_arr[:, idx]).float().to(self.device)
+                # Forward pass
+                predicted_values = self.value_function(batch_obs).squeeze(-1)
+                value_loss = value_loss_function(predicted_values, batch_targets)
 
-                    # Calculate discounted returns
-                    discounted_rewards = torch.zeros_like(traj_rewards)
-                    current_return = 0.0
-
-                    for t in reversed(range(traj_rewards.shape[0])):
-                        current_return = traj_rewards[t].item() + gamma * current_return
-                        discounted_rewards[t] = current_return
-
-                    batch_obs_list.append(traj_obs)
-                    batch_returns_list.append(discounted_rewards)
-
-                batch_obs = torch.cat(batch_obs_list, dim=0)
-                batch_returns = torch.cat(batch_returns_list, dim=0)
-
-                predicted_values = self.value_function(batch_obs)
-                value_loss = value_loss_function(predicted_values, batch_returns.detach())
-
+                # Backward pass
                 self.value_optimizer.zero_grad()
                 value_loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.value_function.parameters(), max_norm=0.5)
@@ -428,8 +455,8 @@ class PPO():
             epoch_losses.append(np.mean(batch_losses))
 
         print(f"Value Function Loss: {np.mean(epoch_losses):.4f}")
-        
-        # W&B LOGGING - ONLY ADDITION
+
+        # W&B LOGGING
         if self.use_wandb and iteration is not None:
             wandb.log({
                 "train/value_loss": np.mean(epoch_losses),

@@ -42,15 +42,15 @@ value_network = ValueNetwork(obs_space, value_hidden_layers)
 
 optimizer_args = {
     "epochs": 10,
-    "mini_batch_size": 256,
-    "adam_stepsize": 5e-4
+    "mini_batch_size": 1024,
+    "adam_stepsize": 3e-4
 }
 
 # Hyperparameters
-gamma = 0.97
+gamma = 0.99
 gae_lambda = 0.95
-horizon = 750
-iterations = 50
+horizon = 1000
+iterations = 30
 
 # W&B Configuration
 wandb_config = {
@@ -97,9 +97,9 @@ ppo_test = PPO(
 ppo_test.set_mode("train")
 try:
     ppo_test.train(gamma, gae_lambda, horizon, iterations)
-    ppo_test.save_minimal_model('final_step')
 finally:
     # Always finish wandb even if training crashes
+    ppo_test.save_minimal_model('final_step')
     ppo_test.finish_wandb()
 
 #ppo_test.load_minimal_model("2025-12-08_10-55-47", model_name='best_performance')
