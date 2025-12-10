@@ -1,9 +1,9 @@
 import gymnasium as gym
 import metaworld
 from gymnasium.wrappers import FrameStackObservation
-from RL2.PPO_Implementation import PPO
-from ValueNetwork import ValueNetwork
-from PolicyNetwork import PolicyNetwork
+from RL2.PPO import PPO
+from RL2.ValueNetwork import ValueNetwork
+from RL2.PolicyNetwork import PolicyNetwork
 
 
 # create stacked env
