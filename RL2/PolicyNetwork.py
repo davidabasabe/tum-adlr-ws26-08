@@ -12,15 +12,19 @@ class PolicyNetwork(nn.Module):
     Args:
         observation_space (gym.Space): Observation space of the environment.
         action_space (gym.Space): Action space of the environment.
-        hidden_layers (list[nn.Module]): List of nn.Module objects representing hidden layers.
+        hidden_net: Core Logic of the PolicyNetwork. Can be Linear (nn.sequential) or recurrent (nn.GRU)
             - The first hidden layer must have `in_features` equal to the observation size (`obs_size`).
-            - The last hidden layer must have `out_features` but does not have to be equal to action sizes. This is done by the init because of continuous vs. discrete actions
-            - Make sure that the intermediate layers have matching dimensions
+            - If it is a nn.sequential: The last hidden layer must have `out_features` but does not have to be equal to action sizes. This is done by the init because of continuous vs. discrete actions
+        is_recurrent: should be set to True if the hidden_net is recurrent
+        recurrent_hidden_output_size:  does only need to be defined if hidden_net is recurrent. name is self_explanatory, needed to create the last layer that transforms into distr. over actions
     """
     def __init__(self,
                  observation_space,
                  action_space: gym.spaces,
-                 hidden_layers
+                 hidden_net,
+                 is_recurrent: bool = False,
+                 recurrent_hidden_output_size: int = None
+
     ):
         super().__init__()
 
@@ -37,7 +41,6 @@ class PolicyNetwork(nn.Module):
                                torch.tensor(action_space.low, dtype=torch.float32))
             self.register_buffer('action_upperbounds', 
                                torch.tensor(action_space.high, dtype=torch.float32))
-            # TODO: is setting dtype=torch.float32 manually good? (Could also depend on environment but I read that this is standard practice to ensure compatibility)
         elif isinstance(action_space, gym.spaces.Discrete):
             self.action_type = "discrete"
             self.action_size = action_space.n
@@ -45,32 +48,68 @@ class PolicyNetwork(nn.Module):
             self.action_type = "multi_discrete"
             self.actor_number = len(action_space.nvec)
             self.action_size = int(action_space.nvec[0])
-
         else:
             raise NotImplementedError("Action space is neither gym.spaces.Box nor gym.spaces.Discrete nor gym.spaces.MultiDiscrete and thus not supported")
         
         # Validate hidden layers
-        if not hidden_layers or not all(isinstance(layer, nn.Module) for layer in hidden_layers):
-            raise ValueError("hidden_layers must be a list of nn.Module objects")
+        #if not hidden_layers or not all(isinstance(layer, nn.Module) for layer in hidden_layers):
+        #    raise ValueError("hidden_layers must be a list of nn.Module objects")
 
-        # Build hidden network
-        self.hidden_net = nn.Sequential(*hidden_layers)
+        # handle hidden network
+        self.hidden_net = hidden_net #nn.Sequential(*hidden_layers)
+        self.is_recurrent = is_recurrent
+        self.recurrent_hidden_output_size = recurrent_hidden_output_size
+
+
 
         # Determine last layer for output
-        last_layer_index = -1
-        last_layer = hidden_layers[last_layer_index]
-        while (not hasattr(last_layer, "out_features")):
-            last_layer_index -= 1
-            last_layer = hidden_layers[last_layer_index]
+        if self.is_recurrent:
+            # 1. RECURRENT CASE: Output size is defined by the fixed hidden_size of the RNN.
+            if recurrent_hidden_output_size is None:
+                raise ValueError(
+                    "If is_recurrent is True, recurrent_hidden_output_size must be provided to define the action head input dimension."
+                )
+            
+            # The size of the vector coming out of the RNN core.
+            last_out_features = self.recurrent_hidden_output_size
+        else:    
+            last_out_features = None
+            # Reverse through the layers to find the one with 'out_features'
+            for last_layer in reversed(list(self.hidden_net.children())):
+                if hasattr(last_layer, "out_features"):
+                    last_out_features = last_layer.out_features
+                    break
+            
+            # If after checking all layers, we didn't find the dimension:
+            if last_out_features is None:
+                raise ValueError(
+                    "In FF mode, hidden_net must contain at least one nn.Linear or similar layer with a defined 'out_features' attribute."
+                )
+
+        # if (not self.is_recurrent):
+        #     last_layer_index = -1
+        #     last_layer = hidden_layers[last_layer_index]
+        #     while (not hasattr(last_layer, "out_features")):
+        #         last_layer_index -= 1
+        #         last_layer = hidden_layers[last_layer_index]
+        #     # Ensure last layer has out_features (i.e., can connect to action layer)
+        #     if not hasattr(last_layer, "out_features"):
+        #         raise ValueError(
+        #             "there are no layers with out.features. this is not supported"
+        #         )
+            
+        #     last_out_features = last_layer.out_features
+        # else:
+        #     if recurrent_hidden_output_size is None:
+        #         raise ValueError(
+        #             "If is_recurrent is True, recurrent_hidden_output_size must be provided to define the action head input dimension."
+        #         )
+            
+        #     # The size of the vector coming out of the RNN core.
+        #     last_out_features = self.recurrent_hidden_output_size
 
 
-        # Ensure last layer has out_features (i.e., can connect to action layer)
-        if not hasattr(last_layer, "out_features"):
-            raise ValueError(
-                "there are no layers with out.features. this is not supported"
-            )
         
-        last_out_features = last_layer.out_features
 
         # Output layer
         if self.action_type == "continuous":
@@ -79,7 +118,7 @@ class PolicyNetwork(nn.Module):
         else:
             self.action_logits = nn.Linear(last_out_features, self.action_size)
     
-    def forward(self, obs):
+    def forward(self, obs, h_in=None):
         """
         Forward pass through the network. Primarily used as a subroutine of
         `sample_probabilistic_action` and `get_deterministic_argmax_action`. --> use these for getting an action
@@ -87,18 +126,38 @@ class PolicyNetwork(nn.Module):
         device = next(self.parameters()).device
         if not isinstance(obs, torch.Tensor):
             obs = torch.from_numpy(obs)
-    
         obs = obs.to(device)
+        # Handle batch dimension if running single environment step
+        if obs.dim() == 1:
+            obs = obs.unsqueeze(0) # (Features) -> (1, Features)
 
-        x = self.hidden_net(obs)
+        # Forward pass through hidden net. Distinguishes between Recurrent vs. Fully Connected
+        if self.is_recurrent:
+           # Check: Add Sequence Dimension: RNNs MUST have (Batch, Sequence, Features).
+            if obs.dim() == 2:
+                obs = obs.unsqueeze(1) # obs is now (Batch, 1, Features)
+            rnn_out, h_out = self.hidden_net(obs, h_in)
+            # Check: Extract Core Feature: Remove the Sequence=1 dimension
+            x = rnn_out.squeeze(1)
+        else:
+            x = self.hidden_net(obs)
+
+        # use last layer to transform hidden_net output into a distribution over actions. 
+        # Distinguishes between hidden_net: FC vs. recurrent and action_space: continuous vs. discrete
         if self.action_type == "continuous":
             mean = self.action_mean(x)
             std = torch.exp(self.log_std)
-            return mean, std
+            if self.is_recurrent:
+                return mean, std, h_out
+            else:
+                return mean, std
         else:
             logits = self.action_logits(x)
             probs = F.softmax(logits, dim=-1)
-            return probs
+            if self.is_recurrent:
+                return probs, h_out
+            else:
+                return probs
         
     def sample_probabilistic_action(self, states):
         """

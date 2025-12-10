@@ -31,7 +31,8 @@ policy_relu = nn.ReLU()
 policy_hidden_two = nn.Linear(num_hidden, num_hidden)
 policy_relu_two = nn.ReLU()
 policy_hidden_layers = [policy_hidden_one, policy_relu, policy_hidden_two, policy_relu_two]
-policy_network = PolicyNetwork(obs_space, act_space, policy_hidden_layers)
+policy_hidden_network = nn.Sequential(policy_hidden_layers)
+policy_network = PolicyNetwork(obs_space, act_space, policy_hidden_network)
 
 value_hidden_one = nn.Linear(in_features, num_hidden)
 value_relu = nn.ReLU()
