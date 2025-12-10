@@ -2,8 +2,8 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import gymnasium as gym
-from PolicyNetwork import PolicyNetwork 
-from ValueNetwork import ValueNetwork
+from .PolicyNetwork import PolicyNetwork 
+from .ValueNetwork import ValueNetwork
 import numpy as np
 from pathlib import Path
 import time
