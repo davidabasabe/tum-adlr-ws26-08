@@ -1,7 +1,7 @@
 import gymnasium as gym
 import metaworld
 from gymnasium.wrappers import FrameStackObservation
-from PPO_Implementation import PPO
+from RL2.PPO_Implementation import PPO
 from ValueNetwork import ValueNetwork
 from PolicyNetwork import PolicyNetwork
 

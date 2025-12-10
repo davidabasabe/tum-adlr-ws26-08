@@ -1,5 +1,5 @@
 import gymnasium as gym
-from PPO_Implementation import PPO
+from RL2.PPO_Implementation import PPO
 from ValueNetwork import ValueNetwork
 from PolicyNetwork import PolicyNetwork
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv

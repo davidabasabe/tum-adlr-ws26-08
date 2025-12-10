@@ -1,5 +1,5 @@
 import gymnasium as gym
-from PPO_Implementation import PPO
+from RL2.PPO_Implementation import PPO
 from ValueNetwork import ValueNetwork
 from PolicyNetwork import PolicyNetwork
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
@@ -29,7 +29,7 @@ ppo_test = PPO(
     wandb_config=None
 )
 
-ppo_test.load_minimal_model("2025-12-09_19-44-07")
+ppo_test.load_minimal_model("fully_trained_lunar_lander")
 ppo_test.set_mode("deploy")
 obs, _ = render_env.reset()
 
