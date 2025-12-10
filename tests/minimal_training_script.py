@@ -1,7 +1,7 @@
 import gymnasium as gym
 from RL2.PPO_Implementation import PPO
-from ValueNetwork import ValueNetwork
-from PolicyNetwork import PolicyNetwork
+from RL2.ValueNetwork import ValueNetwork
+from RL2.PolicyNetwork import PolicyNetwork
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 import torch
 import torch.nn as nn
