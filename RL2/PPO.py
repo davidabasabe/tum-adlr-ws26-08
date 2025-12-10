@@ -54,7 +54,7 @@ class PPO():
             #policy_activation_two = nn.Tanh()
             policy_activation_two = nn.ReLU()
             hidden_layers = [policy_hidden_one, policy_activation, policy_hidden_two, policy_activation_two]
-            initial_policy = PolicyNetwork(obs_space, act_space, hidden_layers)
+            initial_policy = PolicyNetwork(obs_space, act_space, nn.Sequential(*hidden_layers))
 
         self.policy= initial_policy.to(self.device)
             
@@ -129,13 +129,12 @@ class PPO():
                 values = self.value_function(obs_tensor).cpu().numpy()
                 next_values = self.value_function(next_obs_tensor).cpu().numpy()
             
-            trajectories["values"] = values
-            trajectories["next_values"] = next_values
+
             
-            advantage_estimates_of_actor = self.advantage_estimates(trajectories, gamma, gae_lambda)
+            advantage_estimates_of_actor = self.advantage_estimates(trajectories, gamma, gae_lambda, values, next_values)
 
             # Calculate value targets using GAE (advantages + values)
-            values_tensor = torch.from_numpy(trajectories["values"]).squeeze(-1).to(self.device)
+            values_tensor = torch.from_numpy(values).squeeze(-1).to(self.device)
             value_targets = advantage_estimates_of_actor + values_tensor
 
             self.update_policy(trajectories, advantage_estimates_of_actor, iteration=iteration, target_kl=target_kl)  
@@ -241,12 +240,12 @@ class PPO():
         
         return trajectories
 
-    def advantage_estimates(self, trajectories, gamma, gae_lambda):
+    def advantage_estimates(self, trajectories, gamma, gae_lambda, values, next_values):
         rewards = torch.tensor(np.array(trajectories["reward"]), dtype=torch.float32).to(self.device)
         terminated = torch.tensor(np.array(trajectories["terminated"]), dtype=torch.bool).to(self.device)
         
-        V = torch.from_numpy(trajectories["values"]).float().to(self.device).squeeze(-1)
-        V_next = torch.from_numpy(trajectories["next_values"]).float().to(self.device).squeeze(-1)
+        V = torch.from_numpy(values).float().to(self.device).squeeze(-1)
+        V_next = torch.from_numpy(next_values).float().to(self.device).squeeze(-1)
         
         V_next[terminated] = 0.0
         

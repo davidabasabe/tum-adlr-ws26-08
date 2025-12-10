@@ -188,7 +188,11 @@ class PolicyNetwork(nn.Module):
             states = states.unsqueeze(0)
 
         if self.action_type == "continuous":
-            mean, std = self.forward(states)
+            if (self.is_recurrent):
+                # TODO: h_in needs to be used / defined
+                mean, std, h_out = self.forward(states)
+            else:
+                mean, std = self.forward(states)
             dist = Normal(mean, std)
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
@@ -200,7 +204,10 @@ class PolicyNetwork(nn.Module):
             entropies = entropies.detach()
 
         else:  # discrete
-            probs = self.forward(states)
+            if (self.is_recurrent):
+                probs, h_out = self.forward(states)
+            else:
+                probs = self.forward(states)
             dist = torch.distributions.Categorical(probs=probs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions)

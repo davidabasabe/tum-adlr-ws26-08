@@ -53,10 +53,10 @@ hidden_layers = [
 policy = PolicyNetwork(
     observation_space=observation_space,
     action_space=action_space,
-    hidden_layers=hidden_layers
+    hidden_net=nn.Sequential(*hidden_layers)
 )
 
-action, logprob = policy.sample_probabilistic_action(obs)
+action, logprob, entropies = policy.sample_probabilistic_action(obs)
 ###print("action:")
 ##print(action)
 observation, reward, terminated, truncated, info = env.step(action)
@@ -79,18 +79,14 @@ value = Value_function.forward(obs)
 iterations = 100
 horizon = 10
 optimizer_args = {}
-learner = PPO(env, policy, Value_function, optimizer_args)
+learner = PPO(env, initial_policy=policy, value_function=Value_function, optimizer_args=optimizer_args)
 ##print("PPO intialization worked")
 
-trajectories, log_probs = learner.run_policy_in_env(horizon)
+trajectories = learner.run_policy_in_env(horizon)
 #print("PPO.run_policy_in_env_worked")
 #print(trajectories)
 
 gamma = 0.8
 gae_lambda = 0.9
-advantages = learner.advantage_estimates(trajectories, gamma, gae_lambda)
-print("computing advantages estimates worked. Advantages are: "+str(advantages))
 
-learner.update_policy(trajectories, advantages, log_probs)
-print("update policy worked")
 
