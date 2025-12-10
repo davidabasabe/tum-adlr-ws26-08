@@ -2,12 +2,14 @@
 import gymnasium as gym
 import metaworld
 from gymnasium.vector import SyncVectorEnv
+
 import sys
 import os
 # Add parent folder (project/) to Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from PolicyNetwork import PolicyNetwork
-from ValueNetwork import ValueNetwork
+
+from RL2.PolicyNetwork import PolicyNetwork
+from RL2.ValueNetwork import ValueNetwork
 from RL2.PPO_Implementation import PPO
 import torch
 import torch.nn as nn
