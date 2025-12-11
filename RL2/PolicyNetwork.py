@@ -29,9 +29,8 @@ class PolicyNetwork(nn.Module):
         super().__init__()
 
         self.mode = "deploy"
-        # Inputsize <- depends on observation_space
+        # Process action spaces
         self.obs_size = observation_space.shape[0]
-
         if isinstance(action_space, gym.spaces.Box):
             self.action_type = "continuous"
             self.action_dimension = action_space.shape[0]
@@ -59,6 +58,7 @@ class PolicyNetwork(nn.Module):
         self.hidden_net = hidden_net #nn.Sequential(*hidden_layers)
         self.is_recurrent = is_recurrent
         self.recurrent_hidden_output_size = recurrent_hidden_output_size
+        self.hidden_
 
 
 
@@ -86,27 +86,17 @@ class PolicyNetwork(nn.Module):
                     "In FF mode, hidden_net must contain at least one nn.Linear or similar layer with a defined 'out_features' attribute."
                 )
 
-        # if (not self.is_recurrent):
-        #     last_layer_index = -1
-        #     last_layer = hidden_layers[last_layer_index]
-        #     while (not hasattr(last_layer, "out_features")):
-        #         last_layer_index -= 1
-        #         last_layer = hidden_layers[last_layer_index]
-        #     # Ensure last layer has out_features (i.e., can connect to action layer)
-        #     if not hasattr(last_layer, "out_features"):
-        #         raise ValueError(
-        #             "there are no layers with out.features. this is not supported"
-        #         )
-            
-        #     last_out_features = last_layer.out_features
-        # else:
-        #     if recurrent_hidden_output_size is None:
-        #         raise ValueError(
-        #             "If is_recurrent is True, recurrent_hidden_output_size must be provided to define the action head input dimension."
-        #         )
-            
-        #     # The size of the vector coming out of the RNN core.
-        #     last_out_features = self.recurrent_hidden_output_size
+        if is_recurrent:
+            if isinstance(hidden_net, nn.GRU) or isinstance(hidden_net, nn.LSTM):
+                self.recurrent_hidden_size = hidden_net.hidden_size
+                self.num_layers = hidden_net.num_layers
+                self.hidden_type = type(hidden_net)  # store GRU vs LSTM
+            else:
+                raise ValueError("hidden_net is marked as recurrent but is not a GRU or LSTM")
+        else:
+            self.recurrent_hidden_size = None
+            self.num_layers = None
+            self.hidden_type = None
 
 
         
@@ -117,6 +107,19 @@ class PolicyNetwork(nn.Module):
             self.log_std = nn.Parameter(torch.zeros(self.action_dimension))
         else:
             self.action_logits = nn.Linear(last_out_features, self.action_size)
+    
+    
+    # not yet tested
+    def get_reset_hidden_state(self, batch_size=1, device = "cpu"):
+        if not self.is_recurrent:
+            return None
+        if self.hidden_type == nn.GRU:
+            return torch.zeros(self.num_layers, batch_size, self.recurrent_hidden_size, device=device)
+        elif self.hidden_type == nn.LSTM:
+            h = torch.zeros(self.num_layers, batch_size, self.recurrent_hidden_size, device=device)
+            c = torch.zeros(self.num_layers, batch_size, self.recurrent_hidden_size, device=device)
+            return (h, c)
+
     
     def forward(self, obs, h_in=None):
         """
