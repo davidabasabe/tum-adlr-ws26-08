@@ -1,3 +1,9 @@
+import os
+import sys
+
+# Add parent folder (project/) to Python path
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import gymnasium as gym
 import sys
 import os
