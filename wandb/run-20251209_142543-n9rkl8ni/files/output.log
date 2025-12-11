@@ -1,0 +1,162 @@
+Now training iteration 1 out of 30...
+Mean Episode Return: -2208.24 (±469.24)
+Return Range: [-3242.84, -848.52]
+Saving new best model with mean rewards: -2208.2356463768033
+Policy loss: -0.0763, KL: 147.737599
+Value Function Loss: 266.9659
+Now training iteration 2 out of 30...
+Mean Episode Return: -1149.85 (±234.06)
+Return Range: [-1659.46, -20.75]
+Saving new best model with mean rewards: -1149.8520021898453
+Policy loss: 0.1734, KL: 108.155938
+Value Function Loss: 215.9017
+Now training iteration 3 out of 30...
+Mean Episode Return: -567.38 (±175.45)
+Return Range: [-1079.77, -154.01]
+Saving new best model with mean rewards: -567.382068815893
+Policy loss: 0.1395, KL: 17.320638
+Value Function Loss: 99.1720
+Now training iteration 4 out of 30...
+Mean Episode Return: -375.11 (±297.10)
+Return Range: [-1088.48, 229.39]
+Saving new best model with mean rewards: -375.11425590719887
+Policy loss: 0.0362, KL: 110.863288
+Value Function Loss: 128.0235
+Now training iteration 5 out of 30...
+Mean Episode Return: -760.40 (±639.95)
+Return Range: [-2700.73, 391.25]
+Policy loss: -0.0587, KL: 556.644271
+Value Function Loss: 130.9063
+Now training iteration 6 out of 30...
+Mean Episode Return: -1097.09 (±1198.53)
+Return Range: [-7019.95, 253.88]
+Policy loss: -0.0678, KL: 220.870009
+Value Function Loss: 233.9522
+Now training iteration 7 out of 30...
+Mean Episode Return: -286.17 (±535.13)
+Return Range: [-2160.63, 445.76]
+Saving new best model with mean rewards: -286.1701284994573
+Policy loss: 0.0788, KL: 248.577226
+Value Function Loss: 244.8398
+Now training iteration 8 out of 30...
+Mean Episode Return: -27.46 (±399.53)
+Return Range: [-1481.39, 527.62]
+Saving new best model with mean rewards: -27.455167541561163
+Policy loss: 0.0627, KL: 11.555062
+Value Function Loss: 197.7078
+Now training iteration 9 out of 30...
+Mean Episode Return: 260.09 (±154.16)
+Return Range: [-197.75, 547.89]
+Saving new best model with mean rewards: 260.0915054185455
+Policy loss: 0.0487, KL: 0.004998
+Value Function Loss: 186.4619
+Now training iteration 10 out of 30...
+Mean Episode Return: 286.89 (±196.28)
+Return Range: [-202.93, 710.08]
+Saving new best model with mean rewards: 286.88633611588426
+Policy loss: 0.0389, KL: -0.003251
+Value Function Loss: 135.7038
+Now training iteration 11 out of 30...
+Mean Episode Return: 381.62 (±229.96)
+Return Range: [-531.93, 944.20]
+Saving new best model with mean rewards: 381.6210408850779
+Policy loss: 0.0259, KL: 0.024791
+Value Function Loss: 164.0071
+Now training iteration 12 out of 30...
+Mean Episode Return: 453.27 (±221.73)
+Return Range: [-122.84, 890.14]
+Saving new best model with mean rewards: 453.26798411954013
+Policy loss: 0.0189, KL: 0.074461
+Value Function Loss: 148.7674
+Now training iteration 13 out of 30...
+Mean Episode Return: 469.21 (±215.83)
+Return Range: [-80.72, 879.36]
+Saving new best model with mean rewards: 469.2111814069295
+Policy loss: 0.0158, KL: 0.154051
+Value Function Loss: 152.6721
+Now training iteration 14 out of 30...
+Mean Episode Return: 581.72 (±235.76)
+Return Range: [108.06, 1171.32]
+Saving new best model with mean rewards: 581.7238939780692
+Policy loss: 0.0677, KL: 0.051755
+Value Function Loss: 162.2717
+Now training iteration 15 out of 30...
+Mean Episode Return: 641.82 (±203.46)
+Return Range: [146.27, 1091.59]
+Saving new best model with mean rewards: 641.8196838246308
+Policy loss: 0.0211, KL: 0.047222
+Value Function Loss: 151.5904
+Now training iteration 16 out of 30...
+Mean Episode Return: 678.39 (±239.34)
+Return Range: [-79.88, 1116.27]
+Saving new best model with mean rewards: 678.3858363268608
+Policy loss: 0.0238, KL: 0.065880
+Value Function Loss: 120.1159
+Now training iteration 17 out of 30...
+Mean Episode Return: 743.75 (±227.76)
+Return Range: [106.67, 1241.11]
+Saving new best model with mean rewards: 743.747444542914
+Policy loss: 0.0123, KL: 0.089729
+Value Function Loss: 114.6398
+Now training iteration 18 out of 30...
+Mean Episode Return: 791.49 (±189.46)
+Return Range: [127.75, 1121.97]
+Saving new best model with mean rewards: 791.4891364369884
+Policy loss: 0.0154, KL: 0.034988
+Value Function Loss: 121.8488
+Now training iteration 19 out of 30...
+Mean Episode Return: 805.42 (±230.24)
+Return Range: [18.97, 1282.67]
+Saving new best model with mean rewards: 805.4205938871279
+Policy loss: 0.0140, KL: 0.053184
+Value Function Loss: 119.0314
+Now training iteration 20 out of 30...
+Mean Episode Return: 835.49 (±230.85)
+Return Range: [235.22, 1354.79]
+Saving new best model with mean rewards: 835.4947376240228
+Policy loss: 0.0147, KL: 0.018931
+Value Function Loss: 109.2038
+Now training iteration 21 out of 30...
+Mean Episode Return: 814.79 (±259.68)
+Return Range: [75.32, 1249.26]
+Policy loss: 0.0165, KL: 0.055243
+Value Function Loss: 106.3434
+Now training iteration 22 out of 30...
+Mean Episode Return: 832.35 (±251.44)
+Return Range: [49.39, 1266.21]
+Policy loss: 0.0134, KL: 0.059099
+Value Function Loss: 114.7237
+Now training iteration 23 out of 30...
+Mean Episode Return: 941.27 (±267.41)
+Return Range: [0.03, 1337.27]
+Saving new best model with mean rewards: 941.2673736247874
+Policy loss: 0.0133, KL: 0.067318
+Value Function Loss: 88.0329
+Now training iteration 24 out of 30...
+Mean Episode Return: 949.66 (±263.74)
+Return Range: [178.70, 1322.71]
+Saving new best model with mean rewards: 949.660010930107
+Policy loss: 0.0116, KL: 0.051017
+Value Function Loss: 94.7433
+Now training iteration 25 out of 30...
+Mean Episode Return: 1019.77 (±232.38)
+Return Range: [365.26, 1339.05]
+Saving new best model with mean rewards: 1019.7736255130013
+Policy loss: 0.0094, KL: 0.057684
+Value Function Loss: 72.3076
+Now training iteration 26 out of 30...
+Mean Episode Return: 1093.10 (±231.35)
+Return Range: [211.17, 1491.61]
+Saving new best model with mean rewards: 1093.1023922152415
+Policy loss: 0.0087, KL: 0.100679
+Value Function Loss: 52.2808
+Now training iteration 27 out of 30...
+Mean Episode Return: 1114.20 (±221.50)
+Return Range: [365.72, 1450.46]
+Saving new best model with mean rewards: 1114.1998431780785
+Policy loss: 0.0134, KL: 0.025657
+Value Function Loss: 55.6207
+Now training iteration 28 out of 30...
+Mean Episode Return: 1204.11 (±186.35)
+Return Range: [462.09, 1494.04]
+Saving new best model with mean rewards: 1204.1119030435445
