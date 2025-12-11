@@ -58,7 +58,6 @@ class PolicyNetwork(nn.Module):
         self.hidden_net = hidden_net #nn.Sequential(*hidden_layers)
         self.is_recurrent = is_recurrent
         self.recurrent_hidden_output_size = recurrent_hidden_output_size
-        self.hidden_
 
 
 
