@@ -63,23 +63,19 @@ class PolicyNetwork(nn.Module):
 
         # Determine last layer for output
         if self.is_recurrent:
-            # 1. RECURRENT CASE: Output size is defined by the fixed hidden_size of the RNN.
+            # 1. Recurrent: Output size is defined by the fixed hidden_size of the RNN.
             if recurrent_hidden_output_size is None:
                 raise ValueError(
                     "If is_recurrent is True, recurrent_hidden_output_size must be provided to define the action head input dimension."
                 )
-            
-            # The size of the vector coming out of the RNN core.
             last_out_features = self.recurrent_hidden_output_size
         else:    
             last_out_features = None
-            # Reverse through the layers to find the one with 'out_features'
+            # Reverse through the layers to find the last one with 'out_features'
             for last_layer in reversed(list(self.hidden_net.children())):
                 if hasattr(last_layer, "out_features"):
                     last_out_features = last_layer.out_features
                     break
-            
-            # If after checking all layers, we didn't find the dimension:
             if last_out_features is None:
                 raise ValueError(
                     "In FF mode, hidden_net must contain at least one nn.Linear or similar layer with a defined 'out_features' attribute."
@@ -161,7 +157,7 @@ class PolicyNetwork(nn.Module):
             else:
                 return probs
         
-    def sample_probabilistic_action(self, states):
+    def sample_probabilistic_action(self, states, hidden_state=None):
         """
         Samples an action from the policy distribution and computes its log probability.
 
@@ -170,6 +166,7 @@ class PolicyNetwork(nn.Module):
 
         Args:
             state (np.ndarray or torch.Tensor): Observation/state from the environment.
+            hidden_state: only needded if policy is recurrent, then needed for the forward pass
 
         Returns:
             tuple(numpy.array, torch.Tensor):
@@ -178,6 +175,8 @@ class PolicyNetwork(nn.Module):
                 - entropies: tensor of entropies
         """
         device = next(self.parameters()).device
+        if (self.is_recurrent and hidden_state is None):
+            raise ValueError("The policy is recurrent but you tried to sample an action without giving a hidden_state as arg -> not possible")
     
         # Convert to tensor
         if not torch.is_tensor(states):
@@ -191,8 +190,7 @@ class PolicyNetwork(nn.Module):
 
         if self.action_type == "continuous":
             if (self.is_recurrent):
-                # TODO: h_in needs to be used / defined
-                mean, std, h_out = self.forward(states)
+                mean, std, h_out = self.forward(states, hidden_state)
             else:
                 mean, std = self.forward(states)
             dist = Normal(mean, std)
@@ -207,7 +205,7 @@ class PolicyNetwork(nn.Module):
 
         else:  # discrete
             if (self.is_recurrent):
-                probs, h_out = self.forward(states)
+                probs, h_out = self.forward(states, hidden_state)
             else:
                 probs = self.forward(states)
             dist = torch.distributions.Categorical(probs=probs)
@@ -228,6 +226,8 @@ class PolicyNetwork(nn.Module):
             log_probs = log_probs[0]
             entropies = entropies[0]
 
+        if (self.is_recurrent):
+            return actions, log_probs, entropies, h_out
         return actions, log_probs, entropies
     
     def get_log_prob(self, state, action):

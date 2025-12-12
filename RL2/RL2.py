@@ -1,3 +1,4 @@
+import numpy as np
 from Task_Factory import TaskFactory
 from PolicyNetwork import PolicyNetwork
 from ValueNetwork import ValueNetwork
@@ -6,19 +7,21 @@ from PPO import PPO
 class RL2():
     def __init__(
             self,
-            policy: PolicyNetwork, # policy is represented as Recurrent NN (GRU), can be done with PolicyNetwork
-            Value_Network: ValueNetwork, # TODO: somehow it is said that this must also be recurrent
+            policy: PolicyNetwork, 
+            Value_Network: ValueNetwork, 
             MDP_factory: TaskFactory,
             trials: int,
-            episodes_per_trial: int, # often denoted as n
+            episodes_per_trial: int, # in the paper denoted as n
+            horizon: int,
             optimizer_args,
             mode: str = "deploy",
             use_wandb: bool = False,
             wandb_config: dict = None,
             save_best: bool = True
             
-            # inner Policy is optimized by standard off the shelf algo (i.e. PPO)
-            # variance reduction of policy gradient with: baseline (RNN with GRU building blocks) and GAE (lambda-averaged-bellman operator)
+            # From the paper:
+            # "inner Policy is optimized by standard off the shelf algo" (i.e. PPO)
+            # "variance reduction of policy gradient with: baseline (RNN with GRU building blocks) and GAE (lambda-averaged-bellman operator)"
     ):
         self.policy = policy
         self.Value_Network = Value_Network
@@ -26,18 +29,50 @@ class RL2():
         self.trials = trials
         self.episodes_per_trial = episodes_per_trial
         self.optimizer_args = optimizer_args
+        self.horizon = horizon
         #create Dummy Environment and give it to PPO such that it knows the observation/action_space etc. Do not actually use this env
         dummy_env = self.task_sampler.sample()
         self.RL_algo = PPO(dummy_env, self.policy, self.Value_Network, mode, use_wandb, wandb_config, save_best)
         
-    def train(self, gamma, gae_lambda, horizon, iterations):
+    def train(self, gamma, gae_lambda, iterations):
         for trial in range(self.trials):
-            env = self.task_sampler.sample()
+            # paper: At the end of an episode the hidden state of a policy is preserved 
+            # to the next episode, but not preserved between trials
+            policy_hidden_state = self.policy.get_reset_hidden_state()
+            value_hidden_state = self.Value_Network.get_reset_hidden_state()
+            trial_trajectory_list = []
+            # comment: in each trial a new env is samples according to the distr (is encoded in task_sampler)
+            current_env = self.task_sampler.sample()
+            # comment: episodes define how often the agent interacts with one environment before sampling a new one
             for episode in range(self.episodes_per_trial):
-                obs, info = env.reset()
-                # At the end of an episode the hidden state of a policy is preserved to the next episode, but not preserved between trials
-                self.RL_algo.train(gamma, gae_lambda, horizon, iterations)
+                obs, info = current_env.reset()
+                episode_trajectory, policy_hidden_state  =  self.RL_algo.run_policy_in_env(self.horizon, env=current_env, h_in = policy_hidden_state )
+                trial_trajectory_list.append(episode_trajectory)
+                # The objective under this formulation is to maximize the expected total discounted reward accumulated during a trial rather than a single episode
+            
+            # at the end of one trial: Concatenate list into one trial_trajectory -> Needed for value function
+            trial_trajectory = {}
+            for key in trial_trajectory_list[0].keys():
+                trial_trajectory[key] = np.concatenate([ep[key] for ep in trial_trajectory_list], axis=0)
+
+            values = self.Value_Network.forward(trial_trajectory["obs"], h_in=value_hidden_state)
+            # TODO: not completely sure how to compute the next values here:
+            # could be done like in normal PPO but maybe this interferes with the hidden_state dynamic
+            next_values = np.append(values[1:], 0.0)
+            advantages = self.advantage_estimates(trajectories=trial_trajectory, gamma=gamma,
+                gae_lambda=gae_lambda,
+                values=values,
+                next_values=next_values
+            )
+            value_targets = advantages + values
+            #Update Policy and Value function
+            self.update_policy(trial_trajectory, advantages, iteration=iterations)  
+            self.update_value_network(trial_trajectory, value_targets, iteration=iterations)
+
+
                 
+
+    
                
 
 
