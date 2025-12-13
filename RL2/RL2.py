@@ -41,7 +41,7 @@ class RL2():
             policy_hidden_state = self.policy.get_reset_hidden_state()
             value_hidden_state = self.Value_Network.get_reset_hidden_state()
             trial_trajectory_list = []
-            # comment: in each trial a new env is samples according to the distr (is encoded in task_sampler)
+            # comment: in each trial a new env is sampled according to the distr (is encoded in task_sampler)
             current_env = self.task_sampler.sample()
             # comment: episodes define how often the agent interacts with one environment before sampling a new one
             for episode in range(self.episodes_per_trial):
@@ -53,7 +53,7 @@ class RL2():
             # at the end of one trial: Concatenate list into one trial_trajectory -> Needed for value function
             trial_trajectory = {}
             for key in trial_trajectory_list[0].keys():
-                trial_trajectory[key] = np.concatenate([ep[key] for ep in trial_trajectory_list], axis=0)
+                trial_trajectory[key] = np.concatenate([ep[key] for ep in trial_trajectory_list], axis=0) # Recheck if concatenation is correct
 
             values = self.Value_Network.forward(trial_trajectory["obs"], h_in=value_hidden_state)
             # TODO: not completely sure how to compute the next values here:
@@ -66,8 +66,8 @@ class RL2():
             )
             value_targets = advantages + values
             #Update Policy and Value function
-            self.update_policy(trial_trajectory, advantages, iteration=iterations)  
-            self.update_value_network(trial_trajectory, value_targets, iteration=iterations)
+            self.RL_algo.update_policy(trial_trajectory, advantages, iteration=iterations)  
+            self.RL_algo.update_value_network(trial_trajectory, value_targets, iteration=iterations)
 
 
                 

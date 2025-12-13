@@ -32,7 +32,7 @@ ppo_test = PPO(
     env=render_env, 
     optimizer_args=optimizer_args,
     use_wandb=False,
-    wandb_config=None
+    wandb_config=None,
 )
 
 ppo_test.load_minimal_model("fully_trained_lunar_lander")

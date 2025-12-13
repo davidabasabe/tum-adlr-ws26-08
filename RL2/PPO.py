@@ -70,7 +70,7 @@ class PPO():
             value_hidden_two = nn.Linear(num_hidden, num_hidden)
             value_relu_two = nn.ReLU()
             hidden_layers = [value_hidden_one, value_relu, value_hidden_two, value_relu_two]
-            value_function = ValueNetwork(obs_space, hidden_layers)
+            value_function = ValueNetwork(obs_space, nn.Sequential(*hidden_layers))
         self.value_function = value_function.to(self.device)
 
         # default values

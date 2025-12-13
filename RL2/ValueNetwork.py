@@ -20,20 +20,22 @@ class ValueNetwork(nn.Module):
     def __init__(self,
                  observation_space,
                  hidden_net,
-                 is_recurrent: bool,
-                 recurrent_hidden_output_size: int
+                 is_recurrent: bool = False,
+                 recurrent_hidden_output_size: int = None
     ):
         super().__init__()
 
         # Inputsize <- depends on observation_space
         self.obs_size = observation_space.shape[0]
+        self.is_recurrent = is_recurrent
+        self.recurrent_hidden_output_size = recurrent_hidden_output_size
         
         # validate hidden_net
         if not isinstance(hidden_net, (nn.GRU, nn.LSTM, nn.Sequential)):
             raise TypeError(f"FAIL: hidden_net must be nn.GRU, nn.LSTM, or nn.Sequential, got {type(hidden_net).__name__}")
         self.hidden_net = hidden_net
 
-        if is_recurrent:
+        if self.is_recurrent:
             if isinstance(hidden_net, nn.GRU) or isinstance(hidden_net, nn.LSTM):
                 self.recurrent_hidden_size = hidden_net.hidden_size
                 self.num_layers = hidden_net.num_layers
@@ -47,11 +49,11 @@ class ValueNetwork(nn.Module):
 
         # create last layer that has one-dimensional output (the value of the state)
         if self.is_recurrent:
-            if recurrent_hidden_output_size is None:
+            if self.recurrent_hidden_output_size is None:
                 raise ValueError(
                     "If is_recurrent is True, recurrent_hidden_output_size must be provided to define the action head input dimension."
                 )
-            self.value_head = nn.Linear(recurrent_hidden_output_size,1)
+            self.value_head = nn.Linear(self.recurrent_hidden_output_size,1)
         else:    
             last_out_features = None
             for last_layer in reversed(list(self.hidden_net.children())):
