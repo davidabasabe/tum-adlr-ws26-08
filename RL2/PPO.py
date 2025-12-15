@@ -143,22 +143,36 @@ class PPO():
             #TODO: Can we run actors in parallel?
             #TODO: What about the horizon? It seems pretty critical to make it a very high value
     
-    def run_policy_in_env(self, horizon, iteration=None):  # ONLY CHANGE: added iteration parameter
+    def run_policy_in_env(self, horizon, iteration=None, env=None, h_in=None):  # ONLY CHANGE: added iteration parameter
         """
         Returns trajectories and log_probs of the actions taken
 
         Args:
             int: horizon
+            gymnasium.env: env: RL^2 requires PPO to run in different envs, thats why env is given as an argument. 
+            If env=None PPO will use self.env
+            h_in: initial hidden_state that is only needed for the forwrad pass in sample_action if the policy is recurrent
 
         Returns:
             trajectories: list of length horizon of (seven-tuple)
             torch.Tensor: tensor of dim ? with log_probs of actions taken
+            hidden_state: only if policy is recurrent. The final hidden_satet is reutrned because RL^2 needs it for next episode
         """
+        # define env to use
+        if (env is None):
+            used_env = self.env
+        else:
+            used_env = env
+
+        if (self.policy.is_recurrent and h_in is None):
+            raise ValueError("The policy is recurrent but you tried to sample an action without giving a hidden_state as arg -> not possible")
+        elif (self.policy.is_recurrent):
+            hidden_state = h_in 
         # num_actors is encoded in the environment already
-        obs, _ = self.env.reset()
+        obs, _ = used_env.reset()
     
         # Detect if single env or vectorized env
-        is_vectorized = isinstance(self.env.unwrapped, gym.vector.VectorEnv) if hasattr(self.env, 'unwrapped') else False
+        is_vectorized = isinstance(used_env.unwrapped, gym.vector.VectorEnv) if hasattr(used_env, 'unwrapped') else False
         if not is_vectorized:
             # Wrap single obs in a list to make it consistent with vectorized format
             obs = [obs]
@@ -175,14 +189,28 @@ class PPO():
             "entropies": []
         }
 
+        if (self.policy.is_recurrent):
+            actions = np.zeros(self.policy.action_dim, dtype=np.float32)
+            reward = 0.0 #TODO: check type
+            terminated = 0.0 #TODO: check type
         for t in range(horizon):
-            actions, log_probs, entropies = self.policy.sample_probabilistic_action(obs)
+            if (self.policy.is_recurrent):
+                # For RL^2 the Input to the policy is the current state + prev reward and action, see: FastRLviaSlowRL page 2 last sentence onwards
+                recurrent_input = np.concatenate([
+                    np.array(obs, dtype=np.float32).flatten(),  # current state
+                    actions.flatten(),                      # previous action
+                    np.array([reward], dtype=np.float32), # previous reward
+                    np.array([terminated], dtype=np.float32)    # previous done flag
+                ])
+                actions, log_probs, entropies, hidden_state = self.policy.sample_probabilistic_action(recurrent_input, hidden_state)
+            else:
+                actions, log_probs, entropies = self.policy.sample_probabilistic_action(obs)
 
             # For single env, extract the single action
             if not is_vectorized:
                 actions = actions[0]
 
-            next_obs, reward, terminated, truncated, info = self.env.step(actions)
+            next_obs, reward, terminated, truncated, info = used_env.step(actions)
 
             # Wrap single env outputs back into lists for consistency
             if not is_vectorized:
@@ -238,6 +266,8 @@ class PPO():
             "iteration": iteration
             })
         
+        if (self.policy.is_recurrent):
+            return trajectories, hidden_state
         return trajectories
 
     def advantage_estimates(self, trajectories, gamma, gae_lambda, values, next_values):

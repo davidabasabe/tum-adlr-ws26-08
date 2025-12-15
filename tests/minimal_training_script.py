@@ -5,10 +5,6 @@ import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import gymnasium as gym
-import sys
-import os
-# Add parent folder (project/) to Python path
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from RL2.PPO import PPO
 from RL2.ValueNetwork import ValueNetwork
 from RL2.PolicyNetwork import PolicyNetwork

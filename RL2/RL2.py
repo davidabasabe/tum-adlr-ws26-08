@@ -1,8 +1,8 @@
 import numpy as np
-from Task_Factory import TaskFactory
-from PolicyNetwork import PolicyNetwork
-from ValueNetwork import ValueNetwork
-from PPO import PPO
+from RL2.TaskFactory import TaskFactory
+from RL2.PolicyNetwork import PolicyNetwork
+from RL2.ValueNetwork import ValueNetwork
+from RL2.PPO import PPO
 
 class RL2():
     def __init__(

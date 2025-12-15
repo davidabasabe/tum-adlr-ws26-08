@@ -1,15 +1,20 @@
 import random
 from dataclasses import dataclass
+from typing import Optional
 
 
 @dataclass
 class TaskSpec:
     env_ctor: callable
     kwargs: dict
+    task: Optional[object] = None   # MetaWorld task
     weight: float = 1.0    # default: uniform task distribution
 
     def make(self):
-        return self.env_ctor(**self.kwargs)
+        env = self.env_ctor(**self.kwargs)
+        if self.task is not None:
+            env.set_task(self.task)
+        return env
     
 
 class TaskFactory:
