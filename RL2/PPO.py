@@ -188,7 +188,7 @@ class PPO():
         }
 
         if (self.policy.is_recurrent):
-            actions = np.zeros(self.policy.action_dim, dtype=np.float32)
+            actions = np.zeros(self.policy.action_dimension, dtype=np.float32)
             reward = 0.0 #TODO: check type
             terminated = 0.0 #TODO: check type
 

@@ -32,7 +32,8 @@ class RL2():
         self.horizon = horizon
         #create Dummy Environment and give it to PPO such that it knows the observation/action_space etc. Do not actually use this env
         dummy_env = self.task_sampler.sample()
-        self.RL_algo = PPO(dummy_env, self.policy, self.Value_Network, mode, use_wandb, wandb_config, save_best)
+        #self.RL_algo = PPO(dummy_env, self.policy, self.Value_Network, mode, use_wandb, wandb_config, save_best)
+        self.RL_algo = PPO(env=dummy_env, optimizer_args=self.optimizer_args, initial_policy=self.policy, value_function=self.Value_Network, mode=mode, use_wandb=use_wandb, wandb_config=wandb_config, save_best=save_best)
         
     def train(self, gamma, gae_lambda, iterations):
         for trial in range(self.trials):
