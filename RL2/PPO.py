@@ -129,8 +129,6 @@ class PPO():
                 values = self.value_function(obs_tensor).cpu().numpy()
                 next_values = self.value_function(next_obs_tensor).cpu().numpy()
             
-
-            
             advantage_estimates_of_actor = self.advantage_estimates(trajectories, gamma, gae_lambda, values, next_values)
 
             # Calculate value targets using GAE (advantages + values)
@@ -143,7 +141,7 @@ class PPO():
             #TODO: Can we run actors in parallel?
             #TODO: What about the horizon? It seems pretty critical to make it a very high value
     
-    def run_policy_in_env(self, horizon, iteration=None, env=None, h_in=None):  # ONLY CHANGE: added iteration parameter
+    def run_policy_in_env(self, horizon, h_in=None, iteration=None, env=None):
         """
         Returns trajectories and log_probs of the actions taken
 
@@ -193,6 +191,7 @@ class PPO():
             actions = np.zeros(self.policy.action_dim, dtype=np.float32)
             reward = 0.0 #TODO: check type
             terminated = 0.0 #TODO: check type
+
         for t in range(horizon):
             if (self.policy.is_recurrent):
                 # For RL^2 the Input to the policy is the current state + prev reward and action, see: FastRLviaSlowRL page 2 last sentence onwards
@@ -206,6 +205,20 @@ class PPO():
             else:
                 actions, log_probs, entropies = self.policy.sample_probabilistic_action(obs)
 
+        #for t in range(horizon):
+        #    if self.policy.is_recurrent and h_current is not None:
+        #        actions, log_probs, entropies, h_next = self.policy.sample_probabilistic_action(
+        #            obs, hidden_state=h_current
+        #        )
+        #        h_current = h_next
+        #    else:
+        #        result = self.policy.sample_probabilistic_action(obs)
+        #        if self.policy.is_recurrent:
+        #            actions, log_probs, entropies, h_next = result
+        #            h_current = h_next
+        #        else:
+        #            actions, log_probs, entropies = result
+                
             # For single env, extract the single action
             if not is_vectorized:
                 actions = actions[0]
@@ -364,7 +377,12 @@ class PPO():
                 entropies_mb = entropies[mb_idx]
 
                 # compute the actions logprobs under current parameters
-                new_logp_mb = self.policy.get_log_prob(obs_mb, actions_mb)
+                if self.policy.is_recurrent:
+                    # Reset hidden state for batch processing
+                    h_in = self.policy.get_reset_hidden_state(batch_size=obs_mb.shape[0])
+                    new_logp_mb = self.policy.get_log_prob(obs_mb, actions_mb, hidden_state=h_in)
+                else:
+                    new_logp_mb = self.policy.get_log_prob(obs_mb, actions_mb)
 
                 # compute ratio = exp(new - old)
                 ratio = torch.exp(new_logp_mb - old_logp_mb)
@@ -470,7 +488,11 @@ class PPO():
                 batch_targets = targets_tensor[mb_idx]
 
                 # Forward pass
-                predicted_values = self.value_function(batch_obs).squeeze(-1)
+                if self.value_function.is_recurrent:
+                    h_in = self.value_function.get_reset_hidden_state(batch_size=batch_obs.shape[0])
+                    predicted_values, _ = self.value_function.forward(batch_obs, h_in=h_in)
+                else:
+                    predicted_values = self.value_function(batch_obs)
                 value_loss = value_loss_function(predicted_values, batch_targets)
 
                 # Backward pass

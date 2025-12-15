@@ -79,48 +79,82 @@ class ValueNetwork(nn.Module):
             return (h, c)
 
 
-    def forward(self, obs, h_in=None):
+    def forward(self, obs, h_in=None, return_final_hidden=False):
         """
         Forward pass through the value network.
-
+        Handles both single-step and sequence processing.
+    
         Args:
-            obs: tensor of shape (batch_size, obs_dim)
-            h: hidden state for recurrent networks (GRU/LSTM), None for feedforward
-
+            obs: tensor or numpy array of shape:
+                 - (obs_dim,) - single observation
+                 - (batch_size, obs_dim) - batch of independent observations
+                 - (seq_len, obs_dim) - sequence of observations
+            h_in: hidden state for recurrent networks (GRU/LSTM), None for feedforward
+            return_final_hidden: if True, returns final hidden state (useful for sequences)
+    
         Returns:
-            value: tensor of shape (batch_size, 1)
-            h_next: updated hidden state (None for feedforward)
+            value: tensor of shape (batch_size,) or (seq_len,) depending on input
+            h_out: updated hidden state (None for feedforward, or if not requested)
         """
         device = next(self.parameters()).device
-
+    
         # Convert to tensor if necessary
         if not isinstance(obs, torch.Tensor):
             obs = torch.from_numpy(obs)
         obs = obs.to(device)
-
-        # Handle batch dimension for single-step inputs
+    
+        # Handle different input shapes
+        #original_shape = obs.shape
         if obs.dim() == 1:
             obs = obs.unsqueeze(0)  # (features,) -> (1, features)
-
+            is_single = True
+        else:
+            is_single = False
+    
         if self.is_recurrent:
             if h_in is None:
                 raise ValueError("Hidden state 'h_in' must be provided for recurrent value networks.")
-
-            # RNNs expect (batch, seq_len, features)
-            if obs.dim() == 2:  # (batch, features)
-                obs = obs.unsqueeze(1)  # (batch, 1, features)
-
-            rnn_out, h_out = self.hidden_net(obs, h_in)
-            x = rnn_out.squeeze(1)  # remove seq_len dimension
-            value = self.value_head(x)
-            return value, h_out
-
+    
+            # Determine if this is a sequence or a batch of independent observations
+            # If obs is 2D and sequential processing is required, treat as sequence
+            
+            if return_final_hidden:
+                # Treat as sequence: (seq_len, features) -> (1, seq_len, features)
+                if obs.dim() == 2 and not is_single:
+                    obs = obs.unsqueeze(0)  # (seq_len, features) -> (1, seq_len, features)
+                elif obs.dim() == 2 and is_single:
+                    obs = obs.unsqueeze(1)  # (1, features) -> (1, 1, features)
+                
+                # Process entire sequence
+                rnn_out, h_out = self.hidden_net(obs, h_in)  # (1, seq_len, hidden_dim)
+                rnn_out = rnn_out.squeeze(0)  # (seq_len, hidden_dim)
+                values = self.value_head(rnn_out)  # (seq_len, 1)
+                values = values.squeeze(-1)  # (seq_len,)
+                
+                return values, h_out
+            
+            else:
+                # Treat as batch of independent observations
+                if obs.dim() == 2:  # (batch, features)
+                    obs = obs.unsqueeze(1)  # (batch, 1, features)
+                
+                rnn_out, h_out = self.hidden_net(obs, h_in)
+                x = rnn_out.squeeze(1)  # remove seq_len dimension
+                value = self.value_head(x)
+                value = value.squeeze(-1)  # (batch,)
+                return value, h_out
+    
         else:
+            # Feedforward network
             x = self.hidden_net(obs)
             value = self.value_head(x)
+            value = value.squeeze(-1)
+            
+            if return_final_hidden:
+                return value, None
             return value, None
-
-        
+    
+            
     
     
         

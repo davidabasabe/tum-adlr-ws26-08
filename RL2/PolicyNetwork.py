@@ -116,7 +116,7 @@ class PolicyNetwork(nn.Module):
             return (h, c)
 
     
-    def forward(self, obs, h_in=None):
+    def forward(self, obs, h_in=None, return_final_hidden=False):
         """
         Forward pass through the network. Primarily used as a subroutine of
         `sample_probabilistic_action` and `get_deterministic_argmax_action`. --> use these for getting an action
@@ -125,34 +125,53 @@ class PolicyNetwork(nn.Module):
         if not isinstance(obs, torch.Tensor):
             obs = torch.from_numpy(obs)
         obs = obs.to(device)
+        
         # Handle batch dimension if running single environment step
-        if obs.dim() == 1:
-            obs = obs.unsqueeze(0) # (Features) -> (1, Features)
+        original_single = obs.dim() == 1
+        if original_single:
+            obs = obs.unsqueeze(0)  # (Features) -> (1, Features)
 
-        # Forward pass through hidden net. Distinguishes between Recurrent vs. Fully Connected
+        # Forward pass through hidden net
         if self.is_recurrent:
-           # Check: Add Sequence Dimension: RNNs MUST have (Batch, Sequence, Features).
-            if obs.dim() == 2:
-                obs = obs.unsqueeze(1) # obs is now (Batch, 1, Features)
-            rnn_out, h_out = self.hidden_net(obs, h_in)
-            # Check: Extract Core Feature: Remove the Sequence=1 dimension
-            x = rnn_out.squeeze(1)
+            if h_in is None:
+                raise ValueError("Hidden state 'h_in' must be provided for recurrent policy networks.")
+            
+            if return_final_hidden:
+                # Process entire sequence: (seq_len, features) -> (1, seq_len, features)
+                if obs.dim() == 2:
+                    obs = obs.unsqueeze(0)  # (seq_len, features) -> (1, seq_len, features)
+                
+                rnn_out, h_out = self.hidden_net(obs, h_in)
+                x = rnn_out.squeeze(0)  # (seq_len, hidden_dim)
+            else:
+                # BATCH PROCESSING MODE (standard PPO)
+                # Process batch of independent observations
+                if obs.dim() == 2:  # (batch, features)
+                    obs = obs.unsqueeze(1)  # (batch, 1, features)
+                
+                rnn_out, h_out = self.hidden_net(obs, h_in)
+                x = rnn_out.squeeze(1)  # (batch, hidden_dim)
         else:
+            # Feedforward network
             x = self.hidden_net(obs)
+            h_out = None
 
-        # use last layer to transform hidden_net output into a distribution over actions. 
-        # Distinguishes between hidden_net: FC vs. recurrent and action_space: continuous vs. discrete
+        # Transform to action distribution
         if self.action_type == "continuous":
             mean = self.action_mean(x)
             std = torch.exp(self.log_std)
-            if self.is_recurrent:
+            if self.is_recurrent and return_final_hidden:
+                return mean, std, h_out
+            elif self.is_recurrent:
                 return mean, std, h_out
             else:
                 return mean, std
         else:
             logits = self.action_logits(x)
             probs = F.softmax(logits, dim=-1)
-            if self.is_recurrent:
+            if self.is_recurrent and return_final_hidden:
+                return probs, h_out
+            elif self.is_recurrent:
                 return probs, h_out
             else:
                 return probs
@@ -230,7 +249,7 @@ class PolicyNetwork(nn.Module):
             return actions, log_probs, entropies, h_out
         return actions, log_probs, entropies
     
-    def get_log_prob(self, state, action):
+    def get_log_prob(self, state, action, hidden_state=None):
         device = next(self.parameters()).device
         if not torch.is_tensor(state):
             state = np.array(state, dtype=np.float32)
@@ -249,19 +268,25 @@ class PolicyNetwork(nn.Module):
                 action = action.to(device)
 
         if self.action_type == "continuous":
-            mean, std = self.forward(state)
+            if self.is_recurrent:
+                mean, std, _ = self.forward(state, hidden_state)
+            else:
+                mean, std = self.forward(state)
             dist = Normal(mean, std)
             log_prob = dist.log_prob(action).sum(dim=-1)
 
         else:
-            probs = self.forward(state)
+            if self.is_recurrent:
+                probs, _ = self.forward(state, hidden_state)
+            else:
+                probs = self.forward(state)
             dist = torch.distributions.Categorical(probs)
             log_prob = dist.log_prob(action)
 
         return log_prob
 
     
-    def get_deterministic_argmax_action(self, observation):
+    def get_deterministic_argmax_action(self, observation, hidden_state=None):
         """
         Returns the argmax action (for evaluation)
 
@@ -286,18 +311,28 @@ class PolicyNetwork(nn.Module):
             single_env = True
     
         if self.action_type == "continuous":
-            mean, _ = self.forward(observation)
+            if self.is_recurrent:
+                mean, _, h_out = self.forward(observation, hidden_state)
+            else:
+                mean, _ = self.forward(observation)
             action = torch.clamp(mean, self.action_lowerbounds, self.action_upperbounds)
         else:
-            probs = self.forward(observation)
+            if self.is_recurrent:
+                probs, h_out = self.forward(observation, hidden_state)
+            else:
+                probs = self.forward(observation)
             action = torch.argmax(probs, dim=-1)
     
         action = action.detach().cpu()
     
         if single_env:
             if self.action_type == "continuous":
-                return action.squeeze(0).numpy()
+                action_np = action.squeeze(0).numpy()
             else:
-                return action.item()
+                action_np = action.item()
+        else:
+            action_np = action.numpy()
         
-        return action.numpy()
+        if self.is_recurrent:
+            return action_np, h_out
+        return action_np

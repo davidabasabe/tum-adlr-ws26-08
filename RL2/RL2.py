@@ -46,7 +46,7 @@ class RL2():
             # comment: episodes define how often the agent interacts with one environment before sampling a new one
             for episode in range(self.episodes_per_trial):
                 obs, info = current_env.reset()
-                episode_trajectory, policy_hidden_state  =  self.RL_algo.run_policy_in_env(self.horizon, env=current_env, h_in = policy_hidden_state )
+                episode_trajectory, policy_hidden_state  =  self.RL_algo.run_policy_in_env(self.horizon, env=current_env, h_in=policy_hidden_state)
                 trial_trajectory_list.append(episode_trajectory)
                 # The objective under this formulation is to maximize the expected total discounted reward accumulated during a trial rather than a single episode
             
