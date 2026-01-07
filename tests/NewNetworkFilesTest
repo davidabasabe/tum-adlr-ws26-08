@@ -63,15 +63,15 @@ def test_policy_networks(policy_types=["feedforward", "recurrent"], action_types
 
                 # --- Print Shapes/Dims that a single env would have ---
                 if isinstance(single_env.action_space, gym.spaces.Discrete):
-                    print(f"Action Dimension of a single env: {single_env.action_space.n}")
+                    print(F"| Action Dimension of a single env: {single_env.action_space.n}")
                 else:
-                    print(f"Action Shape of a single env: {single_env.action_space.shape}")
-                print(f"Observation Shape of a single env: {single_env.observation_space.shape}")
+                    print(F"| Action Shape of a single env: {single_env.action_space.shape}")
+                print(F"| Observation Shape of a single env: {single_env.observation_space.shape}")
 
                 # --- Print actual shapes (can be different if vectorized) ---
                 obs, _ = env.reset()
-                print(F"obs_shape: {obs.shape}")
-                print(F"action_shape: {env.action_space.shape}")
+                print(F"| obs_shape: {obs.shape}")
+                print(F"| action_shape: {env.action_space.shape}")
 
 
                 single_obs_dim = single_env.observation_space.shape[0]
@@ -114,7 +114,7 @@ def test_policy_networks(policy_types=["feedforward", "recurrent"], action_types
                     obs, reward, terminated, truncated, info = env.step(action)
 
                 action_to_print = np.array(action) if isinstance(action, int) else action
-                print(f"shape of sampled action: {action_to_print.shape}")
+                print(F"| shape of sampled action: {action_to_print.shape}")
                 next_obs, reward, terminated, truncated, info = env.step(action)
                 print(F"Worked! \033[92m✔\033[0m")
     
