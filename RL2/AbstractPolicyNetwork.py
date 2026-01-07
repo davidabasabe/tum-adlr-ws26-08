@@ -9,11 +9,11 @@ import numpy as np
 
 class AbstractPolicyNetwork(nn.Module):
 
-    def __init__(self, observation_space, action_space: gym.spaces, hidden_net, hidden_net_output_size):
+    def __init__(self, 
+                 #observation_space, 
+                 action_space: gym.spaces, hidden_net, hidden_net_output_size):
         super().__init__()
         self.mode = "deploy"
-        self.obs_size = observation_space.shape[0]
-        
         if isinstance(action_space, gym.spaces.Box):
             self.action_type = "continuous"
             self.action_dimension = action_space.shape[0]
@@ -37,10 +37,10 @@ class AbstractPolicyNetwork(nn.Module):
 
         # Output_head
         if self.action_type == "continuous":
-            self.action_mean_head = nn.Linear(last_out_features, self.action_dimension)
+            self.action_mean_head = nn.Linear(self.hidden_net_output_size, self.action_dimension)
             self.log_std = nn.Parameter(torch.zeros(self.action_dimension))
         elif self.action_type == "discrete":
-            self.action_logits_head = nn.Linear(last_out_features, self.action_size)
+            self.action_logits_head = nn.Linear(hidden_net_output_size, self.action_size)
         else:
             raise ValueError(f"self.action_type is neither ’continuous’ nor ’discrete’ -> nothing else implemented")
     
@@ -48,6 +48,7 @@ class AbstractPolicyNetwork(nn.Module):
         """
         returns distribution over actions
         """
+        #print(F"Shape/Dim of obs before preprocessing: {obs.shape} and {obs.dim()}")
         obs = self.forward_preprocess(obs)
         return self.architecture_specific_forward(obs)
 
@@ -55,7 +56,7 @@ class AbstractPolicyNetwork(nn.Module):
         device = next(self.parameters()).device
         if not isinstance(obs, torch.Tensor):
             obs = torch.from_numpy(obs)
-        obs = obs.to(device)
+        obs = obs.to(dtype=torch.float32, device=device)
         
         # Handle batch dimension if running single environment step
         original_single = obs.dim() == 1
@@ -72,8 +73,14 @@ class AbstractPolicyNetwork(nn.Module):
 
     
     def sample_probabilistic_action(self, obs):
+        """
+        Sample an action from the policy and return Gym-ready actions.
 
-        # device = next(self.parameters()).device -> maybe not needed? Maybe already at self.device?
+        Returns:
+            actions: Gym-compatible action (int for discrete, ndarray for continuous)
+            log_probs: torch tensor
+            entropies: torch tensor
+        """
         # Forward pass returns a distribution
         dist = self.forward(obs)
 
@@ -82,21 +89,49 @@ class AbstractPolicyNetwork(nn.Module):
         log_probs = dist.log_prob(actions)
         entropies = dist.entropy()
 
-        # Special handling for continuous actions
+        # Continuous action handling
         if self.action_type == "continuous":
             actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
-            log_probs = log_probs.sum(dim=-1)  # sum over action dims
+            log_probs = log_probs.sum(dim=-1)  # sum over action dimensions
 
-        # Detach and move to CPU
-        actions = actions.detach().cpu().numpy()
+        # --- Detach tensors ---
+        if isinstance(actions, torch.Tensor):
+            actions = actions.detach()
         log_probs = log_probs.detach()
         entropies = entropies.detach()
 
-        # Remove batch dim if initially got a single observation
-        if (np.array(obs).ndim == 1):
-            actions = actions[0]
-            log_probs = log_probs[0]
-            entropies = entropies[0]
+        # --- Handle batch dimension for single obs ---
+        if isinstance(actions, torch.Tensor) and actions.ndim == 2 and actions.size(0) == 1:
+            actions = actions.squeeze(0)
+            log_probs = log_probs.squeeze(0)
+            entropies = entropies.squeeze(0)
+
+        # --- Handle recurrent dimensions (batch, seq_len, action_dim) ---
+        if isinstance(actions, torch.Tensor) and actions.ndim == 3 and actions.size(1) == 1:
+            actions = actions.squeeze(1)
+            log_probs = log_probs.squeeze(1)
+            entropies = entropies.squeeze(1)
+
+        
+
+        # --- Convert to Gym-compatible type ---
+        if self.action_type == "continuous":
+            actions = actions.cpu().numpy() if isinstance(actions, torch.Tensor) else actions
+        elif self.action_type == "discrete":
+            # actions: torch.Tensor of shape (batch,) or (batch, seq_len=1) etc.
+            if isinstance(actions, torch.Tensor):
+                actions = actions.squeeze()  # remove extra dims
+                actions_np = actions.cpu().numpy()
+            else:
+                actions_np = np.array(actions)
+
+            # if single environment, return scalar
+            if actions_np.ndim == 0 or actions_np.size == 1:
+                actions = int(actions_np)
+            else:
+                # multiple envs: return array of ints
+                actions = actions_np.astype(int)
+        
 
         return actions, log_probs, entropies
 
