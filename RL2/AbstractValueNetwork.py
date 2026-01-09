@@ -26,9 +26,9 @@ class AbstractValueNetwork(nn.Module):
         obs = self.forward_preprocess(obs)
         values = self.architecture_specific_forward(obs)
 
-        # --- Detach tensors ---
-        if isinstance(values, torch.Tensor):
-            values = values.detach()
+        # # --- Detach tensors ---
+        # if isinstance(values, torch.Tensor):
+        #     values = values.detach()
         
 
         # --- Handle batch dimension for single obs ---

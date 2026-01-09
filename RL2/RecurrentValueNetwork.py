@@ -36,7 +36,7 @@ class RecurrentValueNetwork(AbstractValueNetwork):
     def get_hidden_state(self):
         return self.hidden_state
     
-    def reset_hidden_state(self, batch_size=1, device = "cpu"):
+    def reset_hidden_state(self, batch_size, device = "cpu"):
         if self.hidden_type == nn.GRU:
             self.hidden_state =  torch.zeros(self.num_layers, batch_size, self.hidden_net_output_size, device=device)
         elif self.hidden_type == nn.LSTM:

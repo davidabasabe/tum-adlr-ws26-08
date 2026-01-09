@@ -135,22 +135,26 @@ class AbstractPolicyNetwork(nn.Module):
 
         return actions, log_probs, entropies
 
-    def get_log_prob(self, obs, actions):
+    def get_log_probs_and_entropies(self, obs, actions):
         device = next(self.parameters()).device
-        if not torch.is_tensor(action):
+        if not torch.is_tensor(actions):
             if self.action_type == "discrete":
-                action = torch.tensor(action, dtype=torch.long)
+                actions = torch.tensor(actions, dtype=torch.long)
             else:
-                action = torch.tensor(action, dtype=torch.float32)
-        action = action.to(device)
+                actions = torch.tensor(actions, dtype=torch.float32)
+        actions = actions.to(device)
         dist = self.forward(obs)
         if self.action_type == "continuous":
             log_probs = dist.log_prob(actions).sum(dim=-1)
+            entropies = dist.entropy().sum(dim=-1)
         elif self.action_type == "discrete":
             log_probs = dist.log_prob(actions)
+            entropies = dist.entropy()
         else:
             raise ValueError(f"action_type is neither ’continuous’ nor ’discrete’ but {self.action_type} -> not implemented")
-        return log_probs
+        return log_probs, entropies
+    
+    
 
     def get_deterministic_argmax_action(self, obs):
         single_env = False

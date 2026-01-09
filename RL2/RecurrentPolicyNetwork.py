@@ -19,7 +19,7 @@ class RecurrentPolicyNetwork(AbstractPolicyNetwork):
         self.hidden_type = type(hidden_net)
         self.hidden_net_output_size = hidden_net_output_size
         self.hidden_state = None
-        super().__init__( action_space, hidden_net, hidden_net_output_size)
+        super().__init__(action_space, hidden_net, hidden_net_output_size)
         
 
     def architecture_specific_forward(self, obs):

@@ -15,8 +15,6 @@ from RL2.FeedForwardValueNetwork import FeedForwardValueNetwork
 import warnings
 warnings.filterwarnings("ignore", category=UserWarning, module="pygame.pkgdata")
 
-num_steps = 5
-n_envs = 7
 def make_env(task, ml1):
     def _thunk():
         env = ml1.train_classes['pick-place-v3'](render_mode=None)  # create env
@@ -24,7 +22,7 @@ def make_env(task, ml1):
         return env
     return _thunk
 
-def test_both_network_types(network_types=["feedforward", "recurrent"], action_types=["continuous", "discrete"], environment_modes=["multiple", "single"]):
+def test_both_network_types(n_envs, num_steps, network_types=["feedforward", "recurrent"], action_types=["continuous", "discrete"], environment_modes=["multiple", "single"] ):
 
     """
     Test Policy Networks for all combinations of specified policy types and action types.
@@ -41,7 +39,7 @@ def test_both_network_types(network_types=["feedforward", "recurrent"], action_t
         for action_type in action_types:
             for network_type in network_types:
                 print(F"{action_type} + {network_type} + {environment_mode}:")
-                policy, value_network, env = create_test_env_and_networks(network_type=network_type, action_type=action_type, environment_mode=environment_mode)
+                policy, value_network, env = create_test_env_and_networks(n_envs, network_type=network_type, action_type=action_type, environment_mode=environment_mode)
                 # --- Run the policy some times in the env ---
                 obs, info = env.reset()
                 for step in range(num_steps):
@@ -59,7 +57,7 @@ def test_both_network_types(network_types=["feedforward", "recurrent"], action_t
     
     print("\033[92m✔\033[0m")
 
-def create_test_env_and_networks(network_type, action_type, environment_mode, should_print=True):
+def create_test_env_and_networks(n_envs, network_type, action_type, environment_mode, should_print=True):
     assert_valid_types(network_type ,action_type ,environment_mode)
     # --- Generate environment depending on action type and environment_mode ---
     if action_type == "continuous":
@@ -170,4 +168,4 @@ def assert_valid_types(
 
 # --- Only execute the tests if run directly ---
 if __name__ == "__main__":
-    test_both_network_types(network_types=["feedforward", "recurrent"], action_types=["continuous", "discrete"], environment_modes=["multiple", "single"])
+    test_both_network_types(n_envs = 3, num_steps = 4, network_types=["feedforward", "recurrent"], action_types=["continuous", "discrete"], environment_modes=["multiple", "single"])
