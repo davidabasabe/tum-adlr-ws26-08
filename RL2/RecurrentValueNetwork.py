@@ -26,9 +26,8 @@ class RecurrentValueNetwork(AbstractValueNetwork):
 
     def architecture_specific_forward(self, obs):
         x, self.hidden_state = self.hidden_net(obs, self.hidden_state)
-        x = x.squeeze(1)  # remove seq_len dimension
         value = self.value_head(x)
-        value = value.squeeze(-1)  # (batch,)
+        value = value.squeeze(-1)  # (B,T,F) -> (B,T)
         return value
     
     def set_hidden_state(self, hidden_state):

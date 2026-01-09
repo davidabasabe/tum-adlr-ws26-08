@@ -10,7 +10,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from RL2.PolicyNetwork import PolicyNetwork
 from RL2.ValueNetwork import ValueNetwork
-from RL2.PPO import PPO
+from RL2.PPO_old import PPO
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
