@@ -1,50 +1,47 @@
 import torch
 import torch.nn as nn
-import torch.optim as optim
 import gymnasium as gym
 from .AbstractPolicyNetwork import AbstractPolicyNetwork
-from .FeedForwardPolicyNetwork import FeedForwardPolicyNetwork 
-from .RecurrentPolicyNetwork import RecurrentPolicyNetwork
 from .AbstractValueNetwork import AbstractValueNetwork
-from .FeedForwardValueNetwork import FeedForwardValueNetwork
-from .RecurrentValueNetwork import RecurrentValueNetwork
 import numpy as np
 from pathlib import Path
-import time
-import os
-import wandb
+from .utils import check_arguments
+from .utils import build_optimizers
+from .utils import determine_action_type
+from .utils import do_wandb_stuff
+from  .utils import extract_and_make_tensor
 
 def PPO_training_loop(
         env: gym.Env,
         policy: AbstractPolicyNetwork,
         value_network: AbstractValueNetwork,
-        networks__are_recurrent: bool,
+        networks_are_recurrent: bool,
+        horizon: int,
+        clip_epsilon,
+        num_epochs,
+        mini_batch_size,
+        entropy_coeff,
+        gradient_max_norm,
+        gamma,
+        gae_lambda,
         policy_optimizer_args=None, 
         value_optimizer_args=None,
         device=torch.device("cuda" if torch.cuda.is_available() else "cpu")
         ):
-    check_arguments(
-        env=env, 
-        policy=policy, 
-        value_network=value_network
-        )
+    check_arguments(env=env, policy=policy, value_network=value_network)
     policy=policy.to(device)
     value_network=value_network.to(device)
-    policy_optimizer, value_optimizer = build_optimizers(
-        policy=policy, 
-        value_network=value_network, 
-        policy_optimizer_args=policy_optimizer_args, 
-        value_optimizer_args=value_optimizer_args
-        )
-    if hasattr(env, "single_observation_space"):
-        obs_space =env.single_observation_space
-    else:
-        obs_space = env.observation_space
-    if hasattr(env, "single_action_space"):
-        act_space = env.single_action_space
-    else:
-        act_space = env.action_space
+    policy_optimizer, value_optimizer = build_optimizers(policy=policy, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
+    action_type = determine_action_type(env)
     do_wandb_stuff()
+    obs, info = env.reset()
+    trajectories = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=PPO_network_input_creator)
+    obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, entropies = extract_and_make_tensor(trajectories, device)
+    advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, obs, next_obs, gamma=gamma, gae_lambda=gae_lambda, device=device)
+    policy_optimizer, value_optimizer = build_optimizers(policy, value_network, policy_optimizer_args, value_optimizer_args)
+    PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, obs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
+        action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm
+        )
     
 def PPO_network_input_creator(trajectories, obs):
     return obs   
@@ -105,17 +102,20 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
     next_values = value_network(next_obs)
 
     advantages = torch.zeros_like(values, device=device)
-    gae = torch.zeros(rewards.shape[1:], device=device) if rewards.ndim > 1 else torch.tensor(0.0, device=device)
-    print(F"values.shape: {values.shape}")
-    print(F"next_values.shape: {next_values.shape}")
-    print(F"rewards.shape: {rewards.shape}")
-    print(F"dones.shape: {dones.shape}")
+    #gae = torch.zeros(rewards.shape[1:], device=device) if rewards.ndim > 1 else torch.tensor(0.0, device=device)
+    gae = torch.zeros_like(values[0], device=device)
+    # print(F"gae.shape: {gae.shape}")
+    # print(F"values.shape: {values.shape}")
+    # print(F"next_values.shape: {next_values.shape}")
+    # print(F"rewards.shape: {rewards.shape}")
+    # print(F"dones.shape: {dones.shape}")
+    # print(F"advantages.shape (when they are only zero): {advantages.shape}")
 
     # Make sure rewards match values shape
     if (rewards.ndim==1):
         rewards = rewards.view(-1, 1)  # (T, 1)
-        print(F"rewards.shape (after reshape): {rewards.shape}")
     #dones = dones.view(-1, 1)      # (T, 1)
+    #print(F"rewards.shape (after reshape): {rewards.shape}")
 
     for t in reversed(range(len(rewards))):
         mask = 1.0 - dones[t].float()
@@ -123,7 +123,11 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
         gae = delta + gamma * gae_lambda * mask * gae
         advantages[t] = gae
 
+
+    
     returns = advantages + values
+    # print(F"advantages.shape : {advantages.shape}")
+    # print(F"returns.shape: {returns.shape}")
     returns = returns.detach()
     advantages = advantages.detach()
 
@@ -178,7 +182,7 @@ def PPO_update_networks(
             N, D = obs.shape
             num_samples = N
             T = 1
-    print(F"What PPO thinks:\n num_envs:{N}\n horizon: {T}\n obs_dim: {D}")
+    #print(F"What PPO thinks:\n num_envs:{N}\n horizon: {T}\n obs_dim: {D}")
     for epoch in range(num_epochs):
         indices = torch.randperm(num_samples)
         for current_index in range(0, num_samples, mini_batch_size):
@@ -187,18 +191,17 @@ def PPO_update_networks(
             actions_batch = actions[idx]
             old_log_probs_batch = old_log_probs[idx]
             returns_batch = returns[idx]
-            if (current_index == 0 and epoch == 0):
-                print(F"returns has type: {type(returns)}")
+            # if (current_index == 0 and epoch == 0):
+            #     print(F"returns has type: {type(returns)}")
             if (returns_batch.ndim == 1):
-                if (current_index == 0 and epoch == 0):
-                    print(F"returns batch had ndim 1, current shape: {returns_batch.shape}")
+                # if (current_index == 0 and epoch == 0):
+                #     print(F"returns batch had ndim 1, current shape: {returns_batch.shape}")
                 returns_batch = returns_batch.unsqueeze(1)
-                if (current_index == 0 and epoch == 0):
-                    print(F"after unsqueeze: {returns_batch.shape}")
+            #     if (current_index == 0 and epoch == 0):
+            #         print(F"after unsqueeze: {returns_batch.shape}")
             advantages_batch = advantages[idx]
-            advantages_batch = advantages_batch
-            if (current_index == 0 and epoch == 0):
-                print(F"actions_batch.shape: {actions_batch.shape}")
+            # if (current_index == 0 and epoch == 0):
+            #     print(F"actions_batch.shape: {actions_batch.shape}")
         
                 # Reset hidden states if recurrent
             if networks_are_recurrent:
@@ -223,11 +226,11 @@ def PPO_update_networks(
             policy_optimizer.step()
             # -- For the value_network --
             value_preds = value_network(obs_batch)
-            if (current_index == 0 and epoch == 0):
-                print(F"shape of value_preds: {value_preds.shape}")
-                print(F"shape of returns_batch: {returns_batch.shape}")
-                print(f"value_preds requires grad? {value_preds.requires_grad}")
-                print(f"returns_batch requires grad? {returns_batch.requires_grad}")
+            # if (current_index == 0 and epoch == 0):
+            #     print(F"shape of value_preds: {value_preds.shape}")
+            #     print(F"shape of returns_batch: {returns_batch.shape}")
+            #     print(f"value_preds requires grad? {value_preds.requires_grad}")
+            #     print(f"returns_batch requires grad? {returns_batch.requires_grad}")
             value_loss = value_loss_function(value_preds, returns_batch)
             value_optimizer.zero_grad()
             value_loss.backward()
@@ -238,53 +241,4 @@ def PPO_update_networks(
             value_optimizer.step()
 
 
-            
-
-
-def do_wandb_stuff():
-    pass
-
-
-def extract_and_make_tensor(trajectories, device):
-    """
-    This function exists such that all the numpy arrays only need to be converted once to torch tensors and not several times inside each helper function 
-    trivia: uses np.stack instead of np.array for better shape handling
-    
-    :param trajectories: dictionary that contains everything
-    """
-    obs = torch.as_tensor(np.stack(trajectories["obs"]), dtype=torch.float32, device=device)
-    next_obs = torch.as_tensor(np.stack(trajectories["next_obs"]), dtype=torch.float32, device=device)
-    actions = torch.as_tensor(np.stack(trajectories["action"]), dtype=torch.float32, device=device)
-    log_probs = torch.as_tensor(np.stack(trajectories["log_prob"]), dtype=torch.float32, device=device)
-    rewards = torch.as_tensor(np.stack(trajectories["reward"]),device=device,dtype=torch.float32)
-    terminateds = torch.as_tensor(np.stack(trajectories["terminated"]),device=device,dtype=torch.bool)
-    truncateds = torch.as_tensor(np.stack(trajectories["truncated"]),device=device,dtype=torch.bool)
-    entropies = torch.as_tensor(np.stack(trajectories["entropies"]), dtype=torch.float32, device=device)
-    infos = trajectories["info"]
-
-    return obs, actions, rewards, next_obs, terminateds, truncateds, infos, log_probs, entropies
-
-def build_optimizers(policy, value_network, 
-                     policy_optimizer_args, value_optimizer_args,
-                     default_optimizer_cls=torch.optim.Adam):
-    default_args = {"lr": 3e-4, "weight_decay": 0.0, "betas": (0.9, 0.999)}
-    # Merge user args with defaults
-    policy_args = default_args.copy()
-    if policy_optimizer_args:
-        policy_args.update(policy_optimizer_args)
-    value_args = default_args.copy()
-    if value_optimizer_args:
-        value_args.update(value_optimizer_args)
-    policy_optimizer = default_optimizer_cls(policy.parameters(), **policy_args)
-    value_optimizer = default_optimizer_cls(value_network.parameters(), **value_args)
-    return policy_optimizer, value_optimizer
-
-def check_arguments(
-        env: gym.Env,
-        policy: AbstractPolicyNetwork,
-        value_network: AbstractValueNetwork
-        ):
-    assert isinstance(env, gym.Env), f"Expected env to be gym.Env, but got {type(env).__name__}"
-    assert isinstance(policy, AbstractPolicyNetwork), f"Expected policy to be AbstractPolicyNetwork, but got {type(policy).__name__}"
-    assert isinstance(value_network, AbstractValueNetwork), f"Expected value_network to be AbstractValueNetwork, but got {type(value_network).__name__}"
     
