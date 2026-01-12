@@ -28,8 +28,7 @@ class RecurrentPolicyNetwork(AbstractPolicyNetwork):
             obs = obs.unsqueeze(1)  #(batch, features) -> (batch, seq_len=1, features)
         
         rnn_out, self.hidden_state = self.hidden_net(obs, self.hidden_state)
-        # removing sequence dimension
-        x = rnn_out[:, 0, :]  # (batch, hidden_dim)
+        x = rnn_out
 
 
         if self.action_type == "continuous":

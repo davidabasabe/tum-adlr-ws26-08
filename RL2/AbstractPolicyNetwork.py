@@ -100,17 +100,19 @@ class AbstractPolicyNetwork(nn.Module):
         log_probs = log_probs.detach()
         entropies = entropies.detach()
 
+    # --- Handle recurrent dimensions (batch, seq_len, action_dim) ---
+        if isinstance(actions, torch.Tensor) and actions.ndim == 3 and actions.size(1) == 1:
+            actions = actions.squeeze(1)
+            log_probs = log_probs.squeeze(1)
+            entropies = entropies.squeeze(1)
+
         # --- Handle batch dimension for single obs ---
         if isinstance(actions, torch.Tensor) and actions.ndim == 2 and actions.size(0) == 1:
             actions = actions.squeeze(0)
             log_probs = log_probs.squeeze(0)
             entropies = entropies.squeeze(0)
 
-        # --- Handle recurrent dimensions (batch, seq_len, action_dim) ---
-        if isinstance(actions, torch.Tensor) and actions.ndim == 3 and actions.size(1) == 1:
-            actions = actions.squeeze(1)
-            log_probs = log_probs.squeeze(1)
-            entropies = entropies.squeeze(1)
+        
 
         
 

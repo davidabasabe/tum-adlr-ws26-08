@@ -8,7 +8,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import metaworld
 from RL2.TaskFactory import TaskFactory
 from RL2.TaskFactory import TaskSpec
-from RL2.RL2 import RL2
+from RL2.RL2_old import RL2
 from RL2.PolicyNetwork import PolicyNetwork
 from RL2.ValueNetwork import ValueNetwork
 

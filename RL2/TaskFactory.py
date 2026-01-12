@@ -1,6 +1,7 @@
 import random
 from dataclasses import dataclass
 from typing import Optional
+import gymnasium as gym
 
 
 @dataclass
@@ -19,14 +20,26 @@ class TaskSpec:
 
 class TaskFactory:
     """Samples and constructs tasks for RL^2 training."""
-    def __init__(self, task_specs):
+    def __init__(self, task_specs, num_envs):
         self.task_specs = task_specs
+        self.num_envs = num_envs
 
     def sample(self):
-        """Return a new environment instance for a random task."""
+        """
+        Return new environment instance(s) for a random task.
+        - num_envs=1 -> single env
+        - num_envs>1 -> AsyncVectorEnv with copies of the same task
+        """
+        # Sample a single task spec using weights
         weights = [t.weight for t in self.task_specs]
         spec = random.choices(self.task_specs, weights=weights, k=1)[0]
-        return spec.make()
+
+        if self.num_envs == 1:
+            return spec.make()
+        else:
+            # create the same environment multiple times
+            env_fns = [lambda spec=spec: spec.make() for _ in range(self.num_envs)]
+            return gym.vector.AsyncVectorEnv(env_fns)
     
     def max_obs_dim(self):
         """Return the largest observation dimension among all tasks."""

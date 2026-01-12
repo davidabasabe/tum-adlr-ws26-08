@@ -12,6 +12,7 @@ from RL2.RecurrentPolicyNetwork import RecurrentPolicyNetwork
 from RL2.RecurrentValueNetwork import RecurrentValueNetwork
 from RL2.FeedForwardPolicyNetwork import FeedForwardPolicyNetwork
 from RL2.FeedForwardValueNetwork import FeedForwardValueNetwork
+from RL2.utils import determine_action_number
 import warnings
 warnings.filterwarnings("ignore", category=UserWarning, module="pygame.pkgdata")
 
@@ -57,7 +58,7 @@ def test_both_network_types(n_envs, num_steps, network_types=["feedforward", "re
     
     print("\033[92m✔\033[0m")
 
-def create_test_env_and_networks(n_envs, network_type, action_type, environment_mode, should_print=True):
+def create_test_env_and_networks(n_envs, network_type, action_type, environment_mode, forRL2=False, should_print=True):
     assert_valid_types(network_type ,action_type ,environment_mode)
     # --- Generate environment depending on action type and environment_mode ---
     if action_type == "continuous":
@@ -98,12 +99,16 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
 
 
     single_obs_dim = single_env.observation_space.shape[0]
+    input_dim = single_obs_dim
+    if (forRL2):
+        action_number = determine_action_number(single_env)
+        input_dim += action_number + 1 + 1 #for prev_reward and prev_done
     single_action_space = single_env.action_space
     # --- Create the architectures depending on network_type ---
     if network_type == "feedforward":
         hidden_dim = 32
         policy_hidden_layers = [
-            nn.Linear(single_obs_dim, hidden_dim),
+            nn.Linear(input_dim, hidden_dim),
             nn.ReLU(),
             nn.Linear(hidden_dim, hidden_dim),
             nn.ReLU()
@@ -116,7 +121,7 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
         )
 
         value_hidden_layers = [
-            nn.Linear(single_obs_dim, hidden_dim),
+            nn.Linear(input_dim, hidden_dim),
             nn.ReLU(),
             nn.Linear(hidden_dim, hidden_dim),
             nn.ReLU()
@@ -128,7 +133,7 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
     if network_type == "recurrent":
         recurrent_hidden_output_size = 256
         policy_recurrent_hidden = nn.GRU(
-            input_size=single_obs_dim,
+            input_size=input_dim,
             hidden_size=recurrent_hidden_output_size,
             num_layers=2,
             batch_first=True
@@ -140,7 +145,7 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
             policy.reset_hidden_state(batch_size=n_envs)
 
         value_recurrent_hidden = nn.GRU(
-            input_size=single_obs_dim,
+            input_size=input_dim,
             hidden_size=recurrent_hidden_output_size,
             num_layers=2,
             batch_first=True
