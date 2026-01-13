@@ -52,7 +52,11 @@ def test_both_network_types(n_envs, num_steps, network_types=["feedforward", "re
                     if (step == 0):
                         print(F"| shape of received Value: {value.shape}")
                     obs, reward, terminated, truncated, info = env.step(action)
+                print("Loop over sa,pling deterministic actions worked")
+                action = policy.get_deterministic_argmax_action(obs)
+                print("getting deterministic_argmax_action worked")
                 next_obs, reward, terminated, truncated, info = env.step(action)
+                print("executing this argmax action worked")
                 print(F"Worked! \033[92m✔\033[0m")
     
     
