@@ -29,6 +29,7 @@ clip_epsilon = 1.0
 mini_batch_size = 10
 entropy_coeff = 0.01
 gradient_max_norm = 0.2
+
 def test_PPO_functions(network_types=["recurrent","feedforward" ], action_types=[ "discrete","continuous"], environment_modes=["multiple","single" ]):
     print("TEST FOR PPO HELPER FUNCTIONS:")
     print(F"num_envs = {num_envs}")
@@ -94,8 +95,8 @@ def test_PPO_training_loop(network_types=["feedforward", "recurrent"
                                   gradient_max_norm=gradient_max_norm,
                                   gamma=gamma,
                                   gae_lambda=gae_lambda, 
-                                  network_input_creator=PPO_network_input_creator
-
+                                  network_input_creator=PPO_network_input_creator,
+                                  use_wandb=True
                                   )
                 print(f"\033[31m{action_type} + {network_type} + {environment_mode} -> worked\033[0m\n")
     print("\033[92m✔✔✔ --- PPO Training Loop Test Worked --- ✔✔✔\033[0m")
@@ -174,6 +175,9 @@ def generate_Task_sampler(action_type: str, num_envs):
 
     return TaskFactory(task_specs, num_envs)
 
+
+
 test_PPO_functions()
 test_PPO_training_loop()
 test_RL2_training_loop()
+

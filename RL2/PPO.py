@@ -5,11 +5,11 @@ from .AbstractPolicyNetwork import AbstractPolicyNetwork
 from .AbstractValueNetwork import AbstractValueNetwork
 import numpy as np
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
+import wandb
 #from pathlib import Path
 
 from .utils import build_optimizers
 from .utils import determine_action_type
-from .utils import do_wandb_stuff
 from  .utils import extract_and_make_tensor
 from .utils import determine_action_number
 
@@ -39,24 +39,31 @@ def PPO_training_loop(
         network_input_creator,
         policy_optimizer_args=None, 
         value_optimizer_args=None,
-        device=torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        device=torch.device("cuda" if torch.cuda.is_available() else "cpu"),
+        use_wandb : bool = False,
         ):
+    
     check_arguments(env=env, policy=policy, value_network=value_network)
     policy=policy.to(device)
     value_network=value_network.to(device)
     policy_optimizer, value_optimizer = build_optimizers(policy=policy, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
     action_type = determine_action_type(env)
-    do_wandb_stuff()
     obs, info = env.reset()
-    trajectories = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=network_input_creator)
+    trajectories, observation_metrics = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=network_input_creator)
     obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, entropies, network_inputs= extract_and_make_tensor(trajectories, device, action_type)
     advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, obs, next_obs, gamma=gamma, gae_lambda=gae_lambda, network_input_creator=network_input_creator ,device=device, env=env, next_obs=next_obs)
     policy_optimizer, value_optimizer = build_optimizers(policy, value_network, policy_optimizer_args, value_optimizer_args)
-    PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, obs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
+    training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, obs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
         action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm
         )
     
-   
+    overall_metrics = observation_metrics | training_metrics
+
+    for key, value in overall_metrics.items():
+        print(f"{key}: {value}")
+    
+    if use_wandb:
+        wandb.log(overall_metrics)   
 
 def run_policy_in_env(
         policy: AbstractPolicyNetwork,
@@ -134,7 +141,30 @@ def run_policy_in_env(
         prev_rewards = rewards
         prev_dones = terminated | truncated
     
-    return trajectories
+
+    # Logging observation metrics 
+    overall_rewards = np.stack(trajectories["reward"])
+
+    # Reshaping in order to make per-environment returns possible
+    if overall_rewards.ndim == 1:
+            overall_rewards = overall_rewards[:, None]
+
+    # Calculate per-environment episode returns
+    episode_returns = overall_rewards.sum(axis=0)  # Shape: (n_envs,)
+
+    mean_return = episode_returns.mean()
+    max_return = episode_returns.max()
+    min_return = episode_returns.min()
+    std_return = episode_returns.std()
+
+    observation_metrics = {
+        "Mean Return": mean_return,
+        "Max Return": max_return,
+        "Min Return": min_return,
+        "Std Return": std_return
+    }
+    
+    return trajectories, observation_metrics
 
 # print(F"gae.shape: {gae.shape}")
     # print(F"values.shape: {values.shape}")
@@ -142,6 +172,7 @@ def run_policy_in_env(
     # print(F"rewards.shape: {rewards.shape}")
     # print(F"dones.shape: {dones.shape}")
     # print(F"advantages.shape (when they are only zero): {advantages.shape}")
+
 def compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, obs, actions, next_obs, gamma, gae_lambda, network_input_creator, env, device):
     N, T, _ = rewards.shape
     dones = terminateds | truncateds  # [N, T, 1]
@@ -208,6 +239,7 @@ def PPO_update_networks(
         entropy_coeff: float,
         gradient_max_norm: float
         ):
+    
     advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
     value_loss_function = nn.MSELoss() 
     ## Distinguish recurrent vs. Feedforward Networks for shape preprocessing
@@ -224,7 +256,12 @@ def PPO_update_networks(
         num_samples = N*T
     else:
         num_samples = N
-   
+
+    policy_ratios = []
+    entropy_losses = []
+    policy_losses = []
+    value_losses = []
+    kl_divs = []
     #print(F"What PPO thinks:\n num_envs:{N}\n horizon: {T}\n obs_dim: {D}")
     for epoch in range(num_epochs):
         indices = torch.randperm(num_samples)
@@ -287,6 +324,25 @@ def PPO_update_networks(
                 max_norm=gradient_max_norm
             )
             value_optimizer.step()
+
+            # Storing values for logging
+            kl_div = (old_log_probs_batch - new_log_probs_batch).mean().item()
+            kl_divs.append(kl_div)
+            policy_ratios.append(ratios.mean().item())
+            entropy_losses.append(entropy_loss.item())
+            policy_losses.append(policy_loss.item())
+            value_losses.append(value_loss.item())
+
+    training_metrics = {
+        "Policy Loss": np.mean(policy_losses),
+        "Value Loss": np.mean(value_losses),
+        "Entropy": np.mean(entropy_losses),
+        "Approx KL Divergence": np.mean(kl_divs)
+    }
+
+    return training_metrics
+
+
 
 
     

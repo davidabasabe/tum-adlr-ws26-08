@@ -28,10 +28,10 @@ def RL2_training_loop(
         mini_batch_size, entropy_coeff, gradient_max_norm,
         policy_optimizer_args={},
         value_optimizer_args={},
-        device =torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        device =torch.device("cuda" if torch.cuda.is_available() else "cpu"),
         # mode: str = "deploy",
-        # use_wandb: bool = False,
-        # wandb_config: dict = None,
+        #use_wandb: bool = False,
+        #wandb_config: dict = None,
         # save_best: bool = True
         
         # From the paper:

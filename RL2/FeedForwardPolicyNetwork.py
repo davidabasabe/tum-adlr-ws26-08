@@ -6,8 +6,6 @@ from RL2.AbstractPolicyNetwork import AbstractPolicyNetwork
 
 class FeedForwardPolicyNetwork(AbstractPolicyNetwork):
 
-
-
     def architecture_specific_forward(self, obs):
         x = self.hidden_net(obs)
 

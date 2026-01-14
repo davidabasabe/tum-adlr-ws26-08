@@ -2,6 +2,7 @@ import torch
 import numpy as np
 import gymnasium as gym
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
+import wandb
 # from .AbstractPolicyNetwork import AbstractPolicyNetwork
 # from .AbstractValueNetwork import AbstractValueNetwork
 # def dummy(x):
@@ -81,11 +82,17 @@ def process_trial_trajectory(trial_trajectory_list, device, action_type):
         trial_network_inputs
     )
 
-def do_wandb_stuff():
-    pass
+def log_info_in_wandb(information_dict: dict):
+    for key, value in information_dict.items():
+        wandb.log()
 
 def extract_and_make_tensor(trajectories, device, action_type: str):
     def to_tensor_and_format(x, device, dtype=torch.float32, is_scalar=False):
+        # Handle if x is already a list/stack of tensors
+        if isinstance(x, list) and len(x) > 0 and isinstance(x[0], torch.Tensor):
+            # Convert tensors to CPU numpy arrays first
+            x = [item.cpu().numpy() if isinstance(item, torch.Tensor) else item for item in x]
+
         x = torch.as_tensor(np.stack(x), dtype=dtype, device=device)
 
         if x.ndim == 1:
@@ -101,7 +108,7 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
             else: # (T,N)
                 x = x.transpose(0,1) # -> (N,T)
                 x = x.unsqueeze(-1) # -> (N,T,1)
-            
+
         elif x.ndim == 3:
             # Already [T, N, F] -> transpose to [N, T, F]
             x = x.transpose(0, 1)
