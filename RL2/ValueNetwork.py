@@ -8,13 +8,8 @@ from abc import ABC, abstractmethod
 
 class BaseValueNetwork(nn.Module, ABC):
 
-    def __init__(self,
-                 observation_space
-                 ):
+    def __init__(self):
         super().__init__()
-
-        # Inputsize <- depends on observation_space
-        self.obs_size = observation_space.shape[0]
 
     @abstractmethod
     def forward(self, obs):
@@ -33,17 +28,17 @@ class FeedForwardValueNetwork(BaseValueNetwork):
             - Make sure that the intermediate layers have matching dimensions
     """
     def __init__(self,
-                 hidden_layers: nn.Sequential
+                 hidden_net: nn.Sequential
     ):
         super().__init__()
 
         # Validate hidden layers
-        if not hidden_layers or not all(isinstance(layer, nn.Module) for layer in hidden_layers):
+        if not hidden_net or not all(isinstance(layer, nn.Module) for layer in hidden_net):
             raise ValueError("hidden_layers must be a list of nn.Module objects")
 
         # Build hidden network
-        self.hidden_net = hidden_layers
-        hidden_layers_list = list(hidden_layers)
+        self.hidden_net = hidden_net
+        hidden_layers_list = list(hidden_net)
 
         # Determine last layer for output
         last_layer = None
@@ -72,8 +67,8 @@ class FeedForwardValueNetwork(BaseValueNetwork):
     
 class GRUValueNetwork(BaseValueNetwork):
 
-    def __init__(self, observation_space, gru_net):
-        super().__init__(observation_space)
+    def __init__(self, gru_net):
+        super().__init__()
 
         # Build hidden network
         self.gru_net = gru_net

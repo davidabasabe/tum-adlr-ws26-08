@@ -66,20 +66,20 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
     """
     def __init__(self,
                  action_space: gym.spaces,
-                 hidden_layers: nn.Sequential
+                 hidden_net: nn.Sequential
     ):
         super().__init__(
             action_space=action_space,
         )
 
         # Validate hidden layers
-        if not hidden_layers or not all(isinstance(layer, nn.Module) for layer in hidden_layers):
+        if not hidden_net or not all(isinstance(layer, nn.Module) for layer in hidden_net):
             raise ValueError("hidden_layers must be a list of nn.Module objects")
 
         # Build hidden network
-        self.hidden_net = hidden_layers
+        self.hidden_net = hidden_net
 
-        hidden_layers_list = list(hidden_layers)
+        hidden_layers_list = list(hidden_net)
 
         # Determine last layer for output
         last_layer = None
@@ -285,7 +285,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         """
         Forward pass for recurrent PPO policy.
 
-        obs: (N, T, D) or (N, D) for single-step
+        obs: (N, T, D) or (N, 1, D) for single-step
         h: (num_layers, N, hidden_dim)
         """
 
@@ -431,6 +431,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         if observation.ndim == 1: # (D)
             observation = observation.unsqueeze(0).unsqueeze(1) # (1, 1, D)
             single_env = True
+        if observation.ndim == 2: # (N, D)
+            observation = observation.unsqueeze(1) # (N, 1, D)
     
         if self.action_type == "continuous":
             mean, std, h_new = self.forward(observation, h)
@@ -443,9 +445,9 @@ class GRUPolicyNetwork(BasePolicyNetwork):
     
         if single_env:
             if self.action_type == "continuous":
-                return action.squeeze(0).numpy()
+                return action.squeeze(0).numpy(), h_new
             else:
-                return action.item()
+                return action.item(), h_new
         
         return action.numpy(), h_new
     
