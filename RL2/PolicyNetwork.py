@@ -113,16 +113,15 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
     
         obs = obs.to(device)
 
-        # Change to distros as outputs
         x = self.hidden_net(obs)
         if self.action_type == "continuous":
             mean = self.action_mean(x)
             std = torch.exp(self.log_std)
-            return mean, std
+            dist = Normal(mean, std)
         else:
             logits = self.action_logits(x)
-            probs = F.softmax(logits, dim=-1)
-            return probs
+            dist = torch.distributions.Categorical(logits=logits)
+        return dist
         
     def sample_probabilistic_action(self, obs):
         
@@ -154,8 +153,7 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
             obs = obs.unsqueeze(0)
 
         if self.action_type == "continuous":
-            mean, std = self.forward(obs)
-            dist = Normal(mean, std)
+            dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
             entropies = dist.entropy()
@@ -166,8 +164,7 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
             entropies = entropies.detach()
 
         else:  # discrete
-            probs = self.forward(obs)
-            dist = torch.distributions.Categorical(probs=probs)
+            dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions)
             entropies = dist.entropy()
@@ -207,13 +204,11 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
                 action = action.to(device)
 
         if self.action_type == "continuous":
-            mean, std = self.forward(obs)
-            dist = Normal(mean, std)
+            dist = self.forward(obs)
             log_prob = dist.log_prob(action).sum(dim=-1)
 
         else:
-            probs = self.forward(obs)
-            dist = torch.distributions.Categorical(probs)
+            dist = self.forward(obs)
             log_prob = dist.log_prob(action)
 
         return log_prob
@@ -245,11 +240,11 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
             single_env = True
     
         if self.action_type == "continuous":
-            mean, _ = self.forward(observation)
-            action = torch.clamp(mean, self.action_lowerbounds, self.action_upperbounds)
+            dist = self.forward(observation)
+            action = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
         else:
-            probs = self.forward(observation)
-            action = torch.argmax(probs, dim=-1)
+            dist = self.forward(observation)
+            action = torch.argmax(dist.probs, dim=-1)
     
         action = action.detach().cpu()
     
@@ -281,8 +276,16 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             self.log_std = nn.Parameter(torch.zeros(self.action_dimension))
         else:
             self.action_logits = nn.Linear(gru_out_features, self.action_dimension)
+
+        self.hidden_state = None
+
+    def set_hidden_state(self, hidden_state):
+        self.hidden_state = hidden_state
+
+    def get_hidden_state(self):
+        return self.hidden_state
     
-    def forward(self, obs, h):
+    def forward(self, obs):
         """
         Forward pass for recurrent PPO policy.
 
@@ -296,7 +299,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         obs = obs.to(device)
 
         # Pass through GRU
-        out, h_new = self.gru_net(obs, h)  # out: (N, T, H)
+        out, self.hidden_state = self.gru_net(obs, self.hidden_state)  # out: (N, T, H)
 
         # Take last timestep hidden state
         last_out = out[:, -1, :]  # (N, H) In GRU, the last hidden state is the output of the network -> no differentiation between h and output
@@ -305,11 +308,11 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         if self.action_type == "continuous":
             mean = self.action_mean(last_out)
             std = torch.exp(self.log_std)
-            return mean, std, h_new
+            dist = Normal(mean, std)
         else:
             logits = self.action_logits(last_out)
-            probs = F.softmax(logits, dim=-1)
-            return probs, h_new
+            dist = torch.distributions.Categorical(logits=logits)
+        return dist
         
     # MUST DETACH H FOR EVERY PPO STEP!!!!
     def sample_probabilistic_action(self, obs, h):
@@ -345,8 +348,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             obs = obs.unsqueeze(1)  # (N, 1, D)
 
         if self.action_type == "continuous":
-            mean, std, h_new = self.forward(obs, h)
-            dist = Normal(mean, std)
+            dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
             entropies = dist.entropy()
@@ -357,8 +359,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             entropies = entropies.detach()
 
         else:  # discrete
-            probs, h_new = self.forward(obs, h)
-            dist = torch.distributions.Categorical(probs=probs)
+            dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions)
             entropies = dist.entropy()
@@ -376,9 +377,9 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             log_probs = log_probs[0]
             entropies = entropies[0]
 
-        return actions, log_probs, entropies, h_new
+        return actions, log_probs, entropies
     
-    def get_log_prob(self, obs, action, h):
+    def get_log_prob(self, obs, action):
         device = next(self.parameters()).device
         if not torch.is_tensor(obs):
             obs = np.array(obs, dtype=np.float32)
@@ -397,19 +398,17 @@ class GRUPolicyNetwork(BasePolicyNetwork):
                 action = action.to(device)
 
         if self.action_type == "continuous":
-            mean, std, h_new = self.forward(obs, h)
-            dist = Normal(mean, std)
+            dist = self.forward(obs)
             log_prob = dist.log_prob(action).sum(dim=-1)
 
         else:
-            probs, h_new = self.forward(obs, h)
-            dist = torch.distributions.Categorical(probs)
+            dist = self.forward(obs)
             log_prob = dist.log_prob(action)
 
-        return log_prob, h_new
+        return log_prob
 
     
-    def get_deterministic_argmax_action(self, observation, h):
+    def get_deterministic_argmax_action(self, observation):
         """
         Returns the argmax action (for evaluation)
 
@@ -436,21 +435,21 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             observation = observation.unsqueeze(1) # (N, 1, D)
     
         if self.action_type == "continuous":
-            mean, std, h_new = self.forward(observation, h)
-            action = torch.clamp(mean, self.action_lowerbounds, self.action_upperbounds)
+            dist = self.forward(observation)
+            action = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
         else:
-            probs, h_new = self.forward(observation, h)
-            action = torch.argmax(probs, dim=-1)
+            dist = self.forward(observation)
+            action = torch.argmax(dist.probs, dim=-1)
     
         action = action.detach().cpu()
     
         if single_env:
             if self.action_type == "continuous":
-                return action.squeeze(0).numpy(), h_new
+                return action.squeeze(0).numpy()
             else:
-                return action.item(), h_new
+                return action.item()
         
-        return action.numpy(), h_new
+        return action.numpy()
     
     def init_hidden_state(self, batch_size, device=None):
         """

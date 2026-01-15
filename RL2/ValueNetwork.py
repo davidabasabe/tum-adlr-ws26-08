@@ -75,18 +75,23 @@ class GRUValueNetwork(BaseValueNetwork):
         gru_out_size = self.gru_net.hidden_size
 
         self.value_head = nn.Linear(gru_out_size, 1)
+        self.hidden_state = None
 
-    def forward(self, obs, h):
+    def set_hidden_state(self, hidden_state):
+        self.hidden_state = hidden_state
+
+    def get_hidden_state(self):
+        return self.hidden_state
+
+    def forward(self, obs):
         """
         GRU-based value network forward.
 
         Args:
             obs: (N, T, D) or (D,) single step
-            h: hidden state (num_layers, N, hidden_size)
 
         Returns:
             value: predicted value(s)
-            h_new: updated hidden state
         """
         device = next(self.parameters()).device
 
@@ -103,7 +108,7 @@ class GRUValueNetwork(BaseValueNetwork):
             obs = obs.unsqueeze(1)  # (N, 1, D)
 
         # Pass through GRU
-        out, h_new = self.gru_net(obs, h)  # out: (N, T, hidden_size)
+        out, self.hidden_state = self.gru_net(obs, self.hidden_state)  # out: (N, T, hidden_size)
 
         # Take last timestep hidden state, again hidden state = output for GRUs
         last_out = out[:, -1, :]  # (N, hidden_size)
@@ -111,7 +116,7 @@ class GRUValueNetwork(BaseValueNetwork):
         # FC layer handles GRU output
         value = self.value_head(last_out)
 
-        return value, h_new
+        return value
     
     def init_hidden_state(self, batch_size, device=None):
         """

@@ -56,28 +56,17 @@ def test_both_network_types(n_envs, num_steps, network_types=["feedforward", "re
                         h0_v = value_network.init_hidden_state(batch_size=n_envs)
                 with torch.no_grad():
                     for step in range(num_steps):
-                        if network_type == "recurrent":
-                            action, logprob, entropy, h_new = policy.sample_probabilistic_action(obs, h0)
-                            h0 = h_new
-                        else:
-                            action, logprob, entropy = policy.sample_probabilistic_action(obs)
+                        action, logprob, entropy = policy.sample_probabilistic_action(obs)
                         if (step == 0):
                             action_to_print = np.array(action) if isinstance(action, int) else action
                             print(F"| shape of sampled action: {action_to_print.shape}")
-                        if network_type == "recurrent":
-                            value, hv_new = value_network.forward(obs, h0_v)
-                            h0_v = hv_new
-                        else:
-                            value = value_network.forward(obs)
+                        value = value_network.forward(obs)
                         if (step == 0):
                             print(F"| shape of received Value: {value.shape}")
                         obs, reward, terminated, truncated, info = env.step(action)
                 print("Loop over sa,pling deterministic actions worked")
                 with torch.no_grad():
-                    if network_type == "recurrent":
-                        action, h_new = policy.get_deterministic_argmax_action(obs, h0)
-                    else:
-                        action = policy.get_deterministic_argmax_action(obs)
+                    action = policy.get_deterministic_argmax_action(obs)
                 print("getting deterministic_argmax_action worked")
                 next_obs, reward, terminated, truncated, info = env.step(action)
                 print("executing this argmax action worked")
