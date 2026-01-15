@@ -1,8 +1,14 @@
+import os
+import sys
+
+# Add parent folder (project/) to Python path
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import torch
 import torch.nn as nn
 import gymnasium as gym
-from .AbstractPolicyNetwork import AbstractPolicyNetwork
-from .AbstractValueNetwork import AbstractValueNetwork
+from RL2.PolicyNetwork import BasePolicyNetwork
+from RL2.ValueNetwork import BaseValueNetwork
 import numpy as np
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 import wandb
@@ -15,18 +21,18 @@ from .utils import determine_action_number
 
 def check_arguments(
         env: gym.Env,
-        policy: AbstractPolicyNetwork,
-        value_network: AbstractValueNetwork
+        policy: BasePolicyNetwork,
+        value_network: BaseValueNetwork
         ):
     assert isinstance(env, (gym.Env,  AsyncVectorEnv, SyncVectorEnv)), \
     f"Expected env to be gym.Env, SyncVectorEnv, or AsyncVectorEnv, but got {type(env).__name__}"
-    assert isinstance(policy, AbstractPolicyNetwork), f"Expected policy to be AbstractPolicyNetwork, but got {type(policy).__name__}"
-    assert isinstance(value_network, AbstractValueNetwork), f"Expected value_network to be AbstractValueNetwork, but got {type(value_network).__name__}"
+    assert isinstance(policy, BasePolicyNetwork), f"Expected policy to be AbstractPolicyNetwork, but got {type(policy).__name__}"
+    assert isinstance(value_network, BaseValueNetwork), f"Expected value_network to be AbstractValueNetwork, but got {type(value_network).__name__}"
 
 def PPO_training_loop(
         env: gym.Env,
-        policy: AbstractPolicyNetwork,
-        value_network: AbstractValueNetwork,
+        policy: BasePolicyNetwork,
+        value_network: BaseValueNetwork,
         networks_are_recurrent: bool,
         horizon: int,
         clip_epsilon,
@@ -37,8 +43,8 @@ def PPO_training_loop(
         gamma,
         gae_lambda,
         network_input_creator,
-        policy_optimizer_args=None, 
-        value_optimizer_args=None,
+        policy_optimizer=None, 
+        value_optimizer=None,
         device=torch.device("cuda" if torch.cuda.is_available() else "cpu"),
         use_wandb : bool = False,
         ):
@@ -46,15 +52,15 @@ def PPO_training_loop(
     check_arguments(env=env, policy=policy, value_network=value_network)
     policy=policy.to(device)
     value_network=value_network.to(device)
-    policy_optimizer, value_optimizer = build_optimizers(policy=policy, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
+    #policy_optimizer, value_optimizer = build_optimizers(policy=policy, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
     action_type = determine_action_type(env)
     obs, info = env.reset()
     trajectories, observation_metrics = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=network_input_creator)
     obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, entropies, network_inputs= extract_and_make_tensor(trajectories, device, action_type)
     advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, obs, next_obs, gamma=gamma, gae_lambda=gae_lambda, network_input_creator=network_input_creator ,device=device, env=env, next_obs=next_obs)
-    policy_optimizer, value_optimizer = build_optimizers(policy, value_network, policy_optimizer_args, value_optimizer_args)
+    #policy_optimizer, value_optimizer = build_optimizers(policy, value_network, policy_optimizer_args, value_optimizer_args)
     training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, obs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
-        action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm
+        action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm, entropies=entropies
         )
     
     overall_metrics = observation_metrics | training_metrics
@@ -66,7 +72,7 @@ def PPO_training_loop(
         wandb.log(overall_metrics)   
 
 def run_policy_in_env(
-        policy: AbstractPolicyNetwork,
+        policy: BasePolicyNetwork,
         env: gym.Env,
         horizon: int,
         start_obs,
@@ -135,7 +141,7 @@ def run_policy_in_env(
         else:
             if terminated or truncated:
                 break
-        # for next time_steP:
+        # for next time_step:
         obs = next_obs
         prev_actions = actions
         prev_rewards = rewards
@@ -185,7 +191,7 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
     value_inputs = network_input_creator(next_obs, actions, rewards, dones, action_type, num_actions, device)
     # next_obs, prev_action, prev_reward, prev_done, action_type, num_actions, device=None
     # needs grad
-    values = value_network(value_inputs)
+    values = value_network(value_inputs).squeeze(-1)
     if values.ndim == 1:
         values = values.unsqueeze(0)      # [T] -> [1, T]
     next_values = torch.zeros_like(values)  # [N, T, F]
@@ -208,9 +214,6 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
         delta = rewards[:, t] + gamma * next_values[:, t] * mask - values[:, t]  # [N]
         gae = delta + gamma * gae_lambda * mask * gae  # [N]
         advantages[:, t] = gae             # assign [N] to [N, T] column
-        
-
-
     
     returns = advantages + values
     
@@ -222,8 +225,8 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
     return advantages, returns
 
 def PPO_update_networks(
-        policy: AbstractPolicyNetwork, 
-        value_network: AbstractValueNetwork, 
+        policy: BasePolicyNetwork, 
+        value_network: BaseValueNetwork, 
         policy_optimizer: torch.optim.Optimizer, 
         value_optimizer: torch.optim.Optimizer, 
         num_epochs, 
@@ -232,6 +235,7 @@ def PPO_update_networks(
         old_log_probs, 
         advantages, 
         returns,
+        entropies,
         networks_are_recurrent: bool,
         action_type: str,
         clip_epsilon: float,
@@ -248,8 +252,10 @@ def PPO_update_networks(
         obs = obs.reshape(N*T, D)
         if action_type == "continuous":
             actions = actions.reshape(N*T, actions.shape[-1])
+            entropies = entropies.sum(dim=-1)
         else:  # discrete
             actions = actions.reshape(N*T)
+        entropies = entropies.reshape(N*T, 1)
         old_log_probs = old_log_probs.reshape(N*T)
         advantages = advantages.reshape(N*T, 1)  # preserve last dim
         returns = returns.reshape(N*T, 1)        # preserve last dim    
@@ -278,6 +284,7 @@ def PPO_update_networks(
             old_log_probs_batch = old_log_probs[idx]
             returns_batch = returns[idx]
             advantages_batch = advantages[idx]
+
             if (old_log_probs_batch.ndim == 3):
                 old_log_probs_batch = old_log_probs_batch.squeeze(-1)
             if (advantages_batch.ndim == 3):
@@ -289,7 +296,7 @@ def PPO_update_networks(
                 value_network.reset_hidden_state(batch_size=num_samples, device=obs.device)
             # -- For the policy --
             # Note: Old entropies shouldnt be used because starting from the second iteration they are not accurate anymore
-            new_log_probs_batch, new_entropies_batch = policy.get_log_probs_and_entropies(obs_batch, actions_batch)
+            new_log_probs_batch = policy.get_log_prob(obs_batch, actions_batch)
             #print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
             ratios = torch.exp(new_log_probs_batch - old_log_probs_batch)
             unclippeds = ratios * advantages_batch

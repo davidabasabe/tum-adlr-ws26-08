@@ -113,6 +113,7 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
     
         obs = obs.to(device)
 
+        # Change to distros as outputs
         x = self.hidden_net(obs)
         if self.action_type == "continuous":
             mean = self.action_mean(x)

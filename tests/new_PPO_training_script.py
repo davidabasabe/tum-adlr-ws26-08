@@ -5,9 +5,9 @@ import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import gymnasium as gym
-from RL2.PPO import PPO_training_loop
-from RL2.FeedForwardValueNetwork import FeedForwardValueNetwork
-from RL2.FeedForwardPolicyNetwork import FeedForwardPolicyNetwork
+from RL2.PPO import PPO_training_loop, build_optimizers
+from RL2.ValueNetwork import FeedForwardValueNetwork
+from RL2.PolicyNetwork import FeedForwardPolicyNetwork
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 import torch
 import torch.nn as nn
@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 # Training with continuous action space
-n_envs = 100  # 100
+n_envs = 3  # 100
 envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3", continuous=True) for _ in range(n_envs)])
 
 obs_space = envs.single_observation_space
@@ -47,7 +47,6 @@ policy_hidden_network = nn.Sequential(*policy_hidden_layers)
 policy_network = FeedForwardPolicyNetwork(
     action_space=act_space,
     hidden_net=policy_hidden_network,
-    hidden_net_output_size=num_hidden
 )
 print("Policy Network init worked")
 
@@ -85,6 +84,8 @@ value_optimizer_args = {
     "betas": (0.9, 0.999)
 }
 
+policy_optimizer, value_optimizer = build_optimizers(policy=policy_network, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
+
 num_epochs = 10
 mini_batch_size = 1024
 
@@ -92,7 +93,7 @@ mini_batch_size = 1024
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # W&B Configuration
-use_wandb = True
+use_wandb = False
 if use_wandb:
     wandb.init(
         project="ppo-lunar-lander",
@@ -158,8 +159,8 @@ try:
             gamma=gamma,
             gae_lambda=gae_lambda,
             network_input_creator=simple_network_input_creator,
-            policy_optimizer_args=policy_optimizer_args,
-            value_optimizer_args=value_optimizer_args,
+            policy_optimizer=policy_optimizer,
+            value_optimizer=value_optimizer,
             device=device,
             use_wandb=use_wandb
         )
@@ -173,7 +174,7 @@ except KeyboardInterrupt:
 finally:
     if use_wandb:
         wandb.finish()
-        timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+    timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
     directory = Path(f"models/{timestamp}")
     directory.mkdir(parents=True, exist_ok=True)
     policy_name = 'policy.pth'
