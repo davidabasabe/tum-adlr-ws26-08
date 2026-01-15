@@ -8,10 +8,14 @@ from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 import numpy as np
 # Add parent folder (project/) to Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from RL2.RecurrentPolicyNetwork import RecurrentPolicyNetwork
-from RL2.RecurrentValueNetwork import RecurrentValueNetwork
-from RL2.FeedForwardPolicyNetwork import FeedForwardPolicyNetwork
-from RL2.FeedForwardValueNetwork import FeedForwardValueNetwork
+from RL2.PolicyNetwork import (
+    GRUPolicyNetwork,
+    FeedForwardPolicyNetwork
+)
+from RL2.ValueNetwork import (
+    GRUValueNetwork,
+    FeedForwardValueNetwork
+)
 from RL2.utils import determine_action_number
 import warnings
 warnings.filterwarnings("ignore", category=UserWarning, module="pygame.pkgdata")
@@ -121,7 +125,6 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
         policy = FeedForwardPolicyNetwork(
             action_space=single_action_space,
             hidden_net=nn.Sequential(*policy_hidden_layers),
-            hidden_net_output_size=hidden_dim
         )
 
         value_hidden_layers = [
@@ -142,7 +145,7 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
             num_layers=2,
             batch_first=True
         )
-        policy = RecurrentPolicyNetwork(single_action_space, policy_recurrent_hidden, recurrent_hidden_output_size)
+        policy = GRUPolicyNetwork(single_action_space, policy_recurrent_hidden)
         if environment_mode == "single":
             policy.reset_hidden_state(batch_size=1)
         else:
@@ -154,7 +157,7 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
             num_layers=2,
             batch_first=True
         )
-        value_network = RecurrentValueNetwork(hidden_net=value_recurrent_hidden, hidden_net_output_size=recurrent_hidden_output_size)
+        value_network = GRUValueNetwork(hidden_net=value_recurrent_hidden)
         if environment_mode == "single":
             value_network.reset_hidden_state(batch_size=1)
         else:

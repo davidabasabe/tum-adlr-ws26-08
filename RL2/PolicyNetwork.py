@@ -4,33 +4,16 @@ import torch.nn.functional as F
 from torch.distributions import Normal
 import gymnasium as gym
 import numpy as np
+from abc import ABC, abstractmethod
 
-class PolicyNetwork(nn.Module):
-    """
-    Policy network, supporting both continuous (Box) and discrete (Discrete) action spaces.
-
-    Args:
-        observation_space (gym.Space): Observation space of the environment.
-        action_space (gym.Space): Action space of the environment.
-        hidden_net: Core Logic of the PolicyNetwork. Can be Linear (nn.sequential) or recurrent (nn.GRU)
-            - The first hidden layer must have `in_features` equal to the observation size (`obs_size`).
-            - If it is a nn.sequential: The last hidden layer must have `out_features` but does not have to be equal to action sizes. This is done by the init because of continuous vs. discrete actions
-        is_recurrent: should be set to True if the hidden_net is recurrent
-        recurrent_hidden_output_size:  does only need to be defined if hidden_net is recurrent. name is self_explanatory, needed to create the last layer that transforms into distr. over actions
-    """
+class BasePolicyNetwork(nn.Module, ABC):
     def __init__(self,
-                 observation_space,
-                 action_space: gym.spaces,
-                 hidden_net,
-                 is_recurrent: bool = False,
-                 recurrent_hidden_output_size: int = None
-
+                 action_space: gym.spaces
     ):
         super().__init__()
 
         self.mode = "deploy"
-        # Process action spaces
-        self.obs_size = observation_space.shape[0]
+
         if isinstance(action_space, gym.spaces.Box):
             self.action_type = "continuous"
             self.action_dimension = action_space.shape[0]
@@ -40,83 +23,86 @@ class PolicyNetwork(nn.Module):
                                torch.tensor(action_space.low, dtype=torch.float32))
             self.register_buffer('action_upperbounds', 
                                torch.tensor(action_space.high, dtype=torch.float32))
+    
         elif isinstance(action_space, gym.spaces.Discrete):
             self.action_type = "discrete"
-            self.action_size = action_space.n
+            self.action_dimension = action_space.n
         elif isinstance( action_space, gym.spaces.MultiDiscrete):
             self.action_type = "multi_discrete"
             self.actor_number = len(action_space.nvec)
-            self.action_size = int(action_space.nvec[0])
+            self.action_dimension = int(action_space.nvec[0])
+
         else:
             raise NotImplementedError("Action space is neither gym.spaces.Box nor gym.spaces.Discrete nor gym.spaces.MultiDiscrete and thus not supported")
         
+
+    @abstractmethod
+    def forward(self, obs):
+        pass
+
+    @abstractmethod
+    def sample_probabilistic_action(self, obs):
+        pass
+
+    @abstractmethod
+    def get_deterministic_argmax_action(self, obs):
+        pass
+
+    @abstractmethod
+    def get_log_prob(self, obs, action):
+        pass
+
+class FeedForwardPolicyNetwork(BasePolicyNetwork):
+    """
+    Policy network, supporting both continuous (Box) and discrete (Discrete) action spaces.
+
+    Args:
+        observation_space (gym.Space): Observation space of the environment.
+        action_space (gym.Space): Action space of the environment.
+        hidden_layers (list[nn.Module]): List of nn.Module objects representing hidden layers.
+            - The first hidden layer must have `in_features` equal to the observation size (`obs_size`).
+            - The last hidden layer must have `out_features` but does not have to be equal to action sizes. This is done by the init because of continuous vs. discrete actions
+            - Make sure that the intermediate layers have matching dimensions
+    """
+    def __init__(self,
+                 action_space: gym.spaces,
+                 hidden_layers: nn.Sequential
+    ):
+        super().__init__(
+            action_space=action_space,
+        )
+
         # Validate hidden layers
-        #if not hidden_layers or not all(isinstance(layer, nn.Module) for layer in hidden_layers):
-        #    raise ValueError("hidden_layers must be a list of nn.Module objects")
+        if not hidden_layers or not all(isinstance(layer, nn.Module) for layer in hidden_layers):
+            raise ValueError("hidden_layers must be a list of nn.Module objects")
 
-        # handle hidden network
-        self.hidden_net = hidden_net #nn.Sequential(*hidden_layers)
-        self.is_recurrent = is_recurrent
-        self.recurrent_hidden_output_size = recurrent_hidden_output_size
+        # Build hidden network
+        self.hidden_net = hidden_layers
 
-
+        hidden_layers_list = list(hidden_layers)
 
         # Determine last layer for output
-        if self.is_recurrent:
-            # 1. Recurrent: Output size is defined by the fixed hidden_size of the RNN.
-            if recurrent_hidden_output_size is None:
-                raise ValueError(
-                    "If is_recurrent is True, recurrent_hidden_output_size must be provided to define the action head input dimension."
-                )
-            last_out_features = self.recurrent_hidden_output_size
-        else:    
-            last_out_features = None
-            # Reverse through the layers to find the last one with 'out_features'
-            for last_layer in reversed(list(self.hidden_net.children())):
-                if hasattr(last_layer, "out_features"):
-                    last_out_features = last_layer.out_features
-                    break
-            if last_out_features is None:
-                raise ValueError(
-                    "In FF mode, hidden_net must contain at least one nn.Linear or similar layer with a defined 'out_features' attribute."
-                )
+        last_layer = None
+        for layer in reversed(hidden_layers_list):
+            if hasattr(layer, "out_features"):
+                last_layer = layer
+                break
+            
+        if last_layer is None:
+            raise ValueError(
+                "There are no layers with out_features. This is not supported."
+            )
 
-        if is_recurrent:
-            if isinstance(hidden_net, nn.GRU) or isinstance(hidden_net, nn.LSTM):
-                self.recurrent_hidden_size = hidden_net.hidden_size
-                self.num_layers = hidden_net.num_layers
-                self.hidden_type = type(hidden_net)  # store GRU vs LSTM
-            else:
-                raise ValueError("hidden_net is marked as recurrent but is not a GRU or LSTM")
-        else:
-            self.recurrent_hidden_size = None
-            self.num_layers = None
-            self.hidden_type = None
-
-
-        
+        last_out_features = last_layer.out_features
 
         # Output layer
         if self.action_type == "continuous":
             self.action_mean = nn.Linear(last_out_features, self.action_dimension)
             self.log_std = nn.Parameter(torch.zeros(self.action_dimension))
         else:
-            self.action_logits = nn.Linear(last_out_features, self.action_size)
+            self.action_logits = nn.Linear(last_out_features, self.action_dimension)
     
-    
-    # not yet tested
-    def get_reset_hidden_state(self, batch_size=1, device = "cpu"):
-        if not self.is_recurrent:
-            return None
-        if self.hidden_type == nn.GRU:
-            return torch.zeros(self.num_layers, batch_size, self.recurrent_hidden_size, device=device)
-        elif self.hidden_type == nn.LSTM:
-            h = torch.zeros(self.num_layers, batch_size, self.recurrent_hidden_size, device=device)
-            c = torch.zeros(self.num_layers, batch_size, self.recurrent_hidden_size, device=device)
-            return (h, c)
-
-    
-    def forward(self, obs, h_in=None, return_final_hidden=False):
+    def forward(self, obs):
         """
         Forward pass through the network. Primarily used as a subroutine of
         `sample_probabilistic_action` and `get_deterministic_argmax_action`. --> use these for getting an action
@@ -124,59 +110,21 @@ class PolicyNetwork(nn.Module):
         device = next(self.parameters()).device
         if not isinstance(obs, torch.Tensor):
             obs = torch.from_numpy(obs)
+    
         obs = obs.to(device)
-        
-        # Handle batch dimension if running single environment step
-        original_single = obs.dim() == 1
-        if original_single:
-            obs = obs.unsqueeze(0)  # (Features) -> (1, Features)
 
-        # Forward pass through hidden net
-        if self.is_recurrent:
-            if h_in is None:
-                raise ValueError("Hidden state 'h_in' must be provided for recurrent policy networks.")
-            
-            if return_final_hidden:
-                # Process entire sequence: (seq_len, features) -> (1, seq_len, features)
-                if obs.dim() == 2:
-                    obs = obs.unsqueeze(0)  # (seq_len, features) -> (1, seq_len, features)
-                
-                rnn_out, h_out = self.hidden_net(obs, h_in)
-                x = rnn_out.squeeze(0)  # (seq_len, hidden_dim)
-            else:
-                # BATCH PROCESSING MODE (standard PPO)
-                # Process batch of independent observations
-                if obs.dim() == 2:  # (batch, features)
-                    obs = obs.unsqueeze(1)  # (batch, 1, features)
-                
-                rnn_out, h_out = self.hidden_net(obs, h_in)
-                x = rnn_out.squeeze(1)  # (batch, hidden_dim)
-        else:
-            # Feedforward network
-            x = self.hidden_net(obs)
-            h_out = None
-
-        # Transform to action distribution
+        x = self.hidden_net(obs)
         if self.action_type == "continuous":
             mean = self.action_mean(x)
             std = torch.exp(self.log_std)
-            if self.is_recurrent and return_final_hidden:
-                return mean, std, h_out
-            elif self.is_recurrent:
-                return mean, std, h_out
-            else:
-                return mean, std
+            return mean, std
         else:
             logits = self.action_logits(x)
             probs = F.softmax(logits, dim=-1)
-            if self.is_recurrent and return_final_hidden:
-                return probs, h_out
-            elif self.is_recurrent:
-                return probs, h_out
-            else:
-                return probs
+            return probs
         
-    def sample_probabilistic_action(self, states, hidden_state=None):
+    def sample_probabilistic_action(self, obs):
+        
         """
         Samples an action from the policy distribution and computes its log probability.
 
@@ -185,7 +133,6 @@ class PolicyNetwork(nn.Module):
 
         Args:
             state (np.ndarray or torch.Tensor): Observation/state from the environment.
-            hidden_state: only needded if policy is recurrent, then needed for the forward pass
 
         Returns:
             tuple(numpy.array, torch.Tensor):
@@ -194,24 +141,19 @@ class PolicyNetwork(nn.Module):
                 - entropies: tensor of entropies
         """
         device = next(self.parameters()).device
-        if (self.is_recurrent and hidden_state is None):
-            raise ValueError("The policy is recurrent but you tried to sample an action without giving a hidden_state as arg -> not possible")
     
         # Convert to tensor
-        if not torch.is_tensor(states):
-            states = torch.from_numpy(np.array(states, dtype=np.float32))
-        states = states.to(device)
+        if not torch.is_tensor(obs):
+            obs = torch.from_numpy(np.array(obs, dtype=np.float32))
+        obs = obs.to(device)
 
         # Ensure batch dimension
-        single_state = states.ndim == 1
+        single_state = obs.ndim == 1
         if single_state:
-            states = states.unsqueeze(0)
+            obs = obs.unsqueeze(0)
 
         if self.action_type == "continuous":
-            if (self.is_recurrent):
-                mean, std, h_out = self.forward(states, hidden_state)
-            else:
-                mean, std = self.forward(states)
+            mean, std = self.forward(obs)
             dist = Normal(mean, std)
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
@@ -223,10 +165,7 @@ class PolicyNetwork(nn.Module):
             entropies = entropies.detach()
 
         else:  # discrete
-            if (self.is_recurrent):
-                probs, h_out = self.forward(states, hidden_state)
-            else:
-                probs = self.forward(states)
+            probs = self.forward(obs)
             dist = torch.distributions.Categorical(probs=probs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions)
@@ -245,16 +184,15 @@ class PolicyNetwork(nn.Module):
             log_probs = log_probs[0]
             entropies = entropies[0]
 
-        if (self.is_recurrent):
-            return actions, log_probs, entropies, h_out
         return actions, log_probs, entropies
     
-    def get_log_prob(self, state, action, hidden_state=None):
+    def get_log_prob(self, obs, action):
+
         device = next(self.parameters()).device
-        if not torch.is_tensor(state):
-            state = np.array(state, dtype=np.float32)
-            state = torch.from_numpy(state)
-        state = state.to(device)
+        if not torch.is_tensor(obs):
+            obs = np.array(obs, dtype=np.float32)
+            obs = torch.from_numpy(obs)
+        obs = obs.to(device)
 
         if not torch.is_tensor(action):
             if self.action_type == "discrete":
@@ -268,25 +206,20 @@ class PolicyNetwork(nn.Module):
                 action = action.to(device)
 
         if self.action_type == "continuous":
-            if self.is_recurrent:
-                mean, std, _ = self.forward(state, hidden_state)
-            else:
-                mean, std = self.forward(state)
+            mean, std = self.forward(obs)
             dist = Normal(mean, std)
             log_prob = dist.log_prob(action).sum(dim=-1)
 
         else:
-            if self.is_recurrent:
-                probs, _ = self.forward(state, hidden_state)
-            else:
-                probs = self.forward(state)
+            probs = self.forward(obs)
             dist = torch.distributions.Categorical(probs)
             log_prob = dist.log_prob(action)
 
         return log_prob
 
     
-    def get_deterministic_argmax_action(self, observation, hidden_state=None):
+    def get_deterministic_argmax_action(self, observation):
+
         """
         Returns the argmax action (for evaluation)
 
@@ -311,28 +244,226 @@ class PolicyNetwork(nn.Module):
             single_env = True
     
         if self.action_type == "continuous":
-            if self.is_recurrent:
-                mean, _, h_out = self.forward(observation, hidden_state)
-            else:
-                mean, _ = self.forward(observation)
+            mean, _ = self.forward(observation)
             action = torch.clamp(mean, self.action_lowerbounds, self.action_upperbounds)
         else:
-            if self.is_recurrent:
-                probs, h_out = self.forward(observation, hidden_state)
-            else:
-                probs = self.forward(observation)
+            probs = self.forward(observation)
             action = torch.argmax(probs, dim=-1)
     
         action = action.detach().cpu()
     
         if single_env:
             if self.action_type == "continuous":
-                action_np = action.squeeze(0).numpy()
+                return action.squeeze(0).numpy()
             else:
-                action_np = action.item()
-        else:
-            action_np = action.numpy()
+                return action.item()
         
-        if self.is_recurrent:
-            return action_np, h_out
-        return action_np
+        return action.numpy()
+
+
+class GRUPolicyNetwork(BasePolicyNetwork):
+
+    def __init__(self,
+                 action_space: gym.spaces,
+                 gru_net
+    ):
+        super().__init__(
+            action_space=action_space,
+        )
+
+        self.gru_net = gru_net
+        gru_out_features = self.gru_net.hidden_size
+
+        # Output layer
+        if self.action_type == "continuous":
+            self.action_mean = nn.Linear(gru_out_features, self.action_dimension)
+            self.log_std = nn.Parameter(torch.zeros(self.action_dimension))
+        else:
+            self.action_logits = nn.Linear(gru_out_features, self.action_dimension)
+    
+    def forward(self, obs, h):
+        """
+        Forward pass for recurrent PPO policy.
+
+        obs: (N, T, D) or (N, D) for single-step
+        h: (num_layers, N, hidden_dim)
+        """
+
+        device = next(self.parameters()).device
+        if not isinstance(obs, torch.Tensor):
+            obs = torch.from_numpy(obs)
+        obs = obs.to(device)
+
+        # Pass through GRU
+        out, h_new = self.gru_net(obs, h)  # out: (N, T, H)
+
+        # Take last timestep hidden state
+        last_out = out[:, -1, :]  # (N, H) In GRU, the last hidden state is the output of the network -> no differentiation between h and output
+
+        # Compute action outputs
+        if self.action_type == "continuous":
+            mean = self.action_mean(last_out)
+            std = torch.exp(self.log_std)
+            return mean, std, h_new
+        else:
+            logits = self.action_logits(last_out)
+            probs = F.softmax(logits, dim=-1)
+            return probs, h_new
+        
+    # MUST DETACH H FOR EVERY PPO STEP!!!!
+    def sample_probabilistic_action(self, obs, h):
+        """
+        Samples an action from the policy distribution and computes its log probability.
+
+        - Continuous: samples from a multivariate Gaussian defined by (mean, std).
+        - Discrete: samples from a categorical distribution defined by action probabilities.
+
+        Args:
+            state (np.ndarray or torch.Tensor): Observation/state from the environment.
+
+        Returns:
+            tuple(numpy.array, torch.Tensor):
+                - action: sampled action tensor
+                - log_prob: log probability of the sampled action
+                - entropies: tensor of entropies
+        """
+        device = next(self.parameters()).device
+    
+        # Convert to tensor
+        if not torch.is_tensor(obs):
+            obs = torch.from_numpy(np.array(obs, dtype=np.float32))
+        obs = obs.to(device)
+
+        # For a single input
+        single_state = False
+        if obs.ndim == 1:
+            single_state = True
+            obs = obs.unsqueeze(0).unsqueeze(1)  # (1, 1, D)
+        # For batched inputs, but a single timestep
+        elif obs.ndim == 2:
+            obs = obs.unsqueeze(1)  # (N, 1, D)
+
+        if self.action_type == "continuous":
+            mean, std, h_new = self.forward(obs, h)
+            dist = Normal(mean, std)
+            actions = dist.sample()
+            log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
+            entropies = dist.entropy()
+            actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
+
+            actions = actions.detach().cpu().numpy()
+            log_probs = log_probs.detach()
+            entropies = entropies.detach()
+
+        else:  # discrete
+            probs, h_new = self.forward(obs, h)
+            dist = torch.distributions.Categorical(probs=probs)
+            actions = dist.sample()
+            log_probs = dist.log_prob(actions)
+            entropies = dist.entropy()
+
+            actions = actions.detach().cpu().numpy()
+            log_probs = log_probs.detach()
+            entropies = entropies.detach()
+
+        # Remove batch dimension if single state
+        if single_state:
+            if self.action_type == "discrete":
+                actions = actions[0]
+            else:
+                actions = actions[0]
+            log_probs = log_probs[0]
+            entropies = entropies[0]
+
+        return actions, log_probs, entropies, h_new
+    
+    def get_log_prob(self, obs, action, h):
+        device = next(self.parameters()).device
+        if not torch.is_tensor(obs):
+            obs = np.array(obs, dtype=np.float32)
+            obs = torch.from_numpy(obs)
+        obs = obs.to(device)
+
+        if not torch.is_tensor(action):
+            if self.action_type == "discrete":
+                action = torch.tensor(action, dtype=torch.long).to(device)
+            else:
+                action = torch.tensor(action, dtype=torch.float32).to(device)
+        else:
+            if self.action_type == "discrete":
+                action = action.long().to(device)
+            else:
+                action = action.to(device)
+
+        if self.action_type == "continuous":
+            mean, std, h_new = self.forward(obs, h)
+            dist = Normal(mean, std)
+            log_prob = dist.log_prob(action).sum(dim=-1)
+
+        else:
+            probs, h_new = self.forward(obs, h)
+            dist = torch.distributions.Categorical(probs)
+            log_prob = dist.log_prob(action)
+
+        return log_prob, h_new
+
+    
+    def get_deterministic_argmax_action(self, observation, h):
+        """
+        Returns the argmax action (for evaluation)
+
+        - Continuous: returns the mean of the Gaussian policy, clamped to action bounds.
+        - Discrete: returns the action with highest probability (argmax).
+
+        Args:
+            state (np.ndarray or torch.Tensor): Observation/state from the environment.
+
+        Returns:
+            numpy array or int: Deterministic action
+        """
+
+        device = next(self.parameters()).device
+        if not torch.is_tensor(observation):
+            observation = torch.tensor(observation, dtype=torch.float32)
+        observation = observation.to(device)
+
+        single_env = False
+        if observation.ndim == 1: # (D)
+            observation = observation.unsqueeze(0).unsqueeze(1) # (1, 1, D)
+            single_env = True
+    
+        if self.action_type == "continuous":
+            mean, std, h_new = self.forward(observation, h)
+            action = torch.clamp(mean, self.action_lowerbounds, self.action_upperbounds)
+        else:
+            probs, h_new = self.forward(observation, h)
+            action = torch.argmax(probs, dim=-1)
+    
+        action = action.detach().cpu()
+    
+        if single_env:
+            if self.action_type == "continuous":
+                return action.squeeze(0).numpy()
+            else:
+                return action.item()
+        
+        return action.numpy(), h_new
+    
+    def init_hidden_state(self, batch_size, device=None):
+        """
+        Initialize the hidden state for a GRU module.
+
+        Args:
+            batch_size (int): Number of sequences/environments in the batch.
+            device (torch.device, optional): Device for the hidden state tensor.
+                                             Defaults to the GRU's parameters device.
+
+        Returns:
+            torch.Tensor: Initialized hidden state of shape
+                          (num_layers, batch_size, hidden_size)
+        """
+        if device is None:
+            device = next(self.gru_net.parameters()).device
+
+        h0 = torch.zeros(self.gru_net.num_layers, batch_size, self.gru_net.hidden_size, device=device)
+        return h0
