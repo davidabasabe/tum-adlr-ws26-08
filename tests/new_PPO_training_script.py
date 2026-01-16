@@ -5,7 +5,7 @@ import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import gymnasium as gym
-from RL2.new_PPO import PPO_training_loop, build_optimizers
+from RL2.PPO import PPO_training_loop
 from RL2.ValueNetwork import FeedForwardValueNetwork
 from RL2.PolicyNetwork import FeedForwardPolicyNetwork
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
@@ -73,6 +73,7 @@ iterations = 50
 clip_epsilon = 0.2
 entropy_coeff = 0.02
 gradient_max_norm = 0.5
+iterations = 50
 
 # Optimizer arguments
 policy_optimizer_args = {
@@ -87,15 +88,8 @@ value_optimizer_args = {
     "betas": (0.9, 0.999)
 }
 
-policy = policy_network.to(device)
-value_network = value_network.to(device)
-
-policy_optimizer, value_optimizer = build_optimizers(policy=policy_network, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
-
 num_epochs = 3
 mini_batch_size = 1024
-
-
 
 # W&B Configuration
 use_wandb = False
@@ -145,37 +139,30 @@ def simple_network_input_creator(obs, prev_actions, prev_rewards, prev_dones,
     # This ensures we don't double-preprocess
     return obs
 
-policy.train()
-value_network.train()
 
 # Training loop
 try:
-    for iteration in range(iterations):
-        print(f"\n=== Iteration {iteration + 1}/{iterations} ===")
         
-        PPO_training_loop(
-            env=envs,
-            policy=policy,
-            value_network=value_network,
-            networks_are_recurrent=False,  # Feedforward networks
-            horizon=horizon,
-            clip_epsilon=clip_epsilon,
-            num_epochs=num_epochs,
-            mini_batch_size=mini_batch_size,
-            entropy_coeff=entropy_coeff,
-            gradient_max_norm=gradient_max_norm,
-            gamma=gamma,
-            gae_lambda=gae_lambda,
-            network_input_creator=simple_network_input_creator,
-            policy_optimizer=policy_optimizer,
-            value_optimizer=value_optimizer,
-            device=device,
-            use_wandb=use_wandb
-        )
-        
-        # Log iteration number
-        if use_wandb:
-            wandb.log({"iteration": iteration + 1})
+    PPO_training_loop(
+        env=envs,
+        policy=policy_network,
+        value_network=value_network,
+        networks_are_recurrent=False,  # Feedforward networks
+        horizon=horizon,
+        clip_epsilon=clip_epsilon,
+        num_epochs=num_epochs,
+        mini_batch_size=mini_batch_size,
+        entropy_coeff=entropy_coeff,
+        gradient_max_norm=gradient_max_norm,
+        gamma=gamma,
+        gae_lambda=gae_lambda,
+        network_input_creator=simple_network_input_creator,
+        policy_optimizer_args=policy_optimizer_args,
+        value_optimizer_args=value_optimizer_args,
+        device=device,
+        use_wandb=use_wandb,
+        iterations=iterations
+    )
             
 except KeyboardInterrupt:
     print("\nTraining interrupted by user")

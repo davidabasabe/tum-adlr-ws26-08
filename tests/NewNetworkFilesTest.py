@@ -27,7 +27,7 @@ def make_env(task, ml1):
         return env
     return _thunk
 
-def test_both_network_types(n_envs, num_steps, network_types=["feedforward", "recurrent"], action_types=["continuous", "discrete"], environment_modes=["multiple", "single"] ):
+def test_both_network_types(n_envs, num_steps, network_types=["feedforward", "recurrent"], action_types=["continuous", "discrete"], environment_modes=["multiple", "single"], device="cpu"):
 
     """
     Test Policy Networks for all combinations of specified policy types and action types.
@@ -44,12 +44,12 @@ def test_both_network_types(n_envs, num_steps, network_types=["feedforward", "re
         for action_type in action_types:
             for network_type in network_types:
                 print(F"{action_type} + {network_type} + {environment_mode}:")
-                policy, value_network, env = create_test_env_and_networks(n_envs, network_type=network_type, action_type=action_type, environment_mode=environment_mode)
+                policy, value_network, env = create_test_env_and_networks(n_envs, network_type=network_type, action_type=action_type, environment_mode=environment_mode, device=device)
                 # --- Run the policy some times in the env ---
                 obs, info = env.reset()
                 with torch.no_grad():
                     for step in range(num_steps):
-                        action, logprob, entropy = policy.sample_probabilistic_action(obs)
+                        action, logprob = policy.sample_probabilistic_action(obs)
                         if (step == 0):
                             action_to_print = np.array(action) if isinstance(action, int) else action
                             print(F"| shape of sampled action: {action_to_print.shape}")
@@ -68,7 +68,7 @@ def test_both_network_types(n_envs, num_steps, network_types=["feedforward", "re
     
     print("\033[92m✔\033[0m")
 
-def create_test_env_and_networks(n_envs, network_type, action_type, environment_mode, forRL2=False, should_print=True):
+def create_test_env_and_networks(n_envs, network_type, action_type, environment_mode, device, forRL2=False, should_print=True):
     assert_valid_types(network_type ,action_type ,environment_mode)
     # --- Generate environment depending on action type and environment_mode ---
     if action_type == "continuous":
@@ -127,7 +127,7 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
         policy = FeedForwardPolicyNetwork(
             action_space=single_action_space,
             hidden_net=nn.Sequential(*policy_hidden_layers),
-        )
+        ).to(device)
 
         value_hidden_layers = [
             nn.Linear(input_dim, hidden_dim),
@@ -137,7 +137,7 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
         ]
         value_network = FeedForwardValueNetwork(
             hidden_net=nn.Sequential(*value_hidden_layers)
-            )
+            ).to(device)
         
     if network_type == "recurrent":
         recurrent_hidden_output_size = 256
@@ -147,7 +147,7 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
             num_layers=2,
             batch_first=True
         )
-        policy = GRUPolicyNetwork(single_action_space, policy_recurrent_hidden)
+        policy = GRUPolicyNetwork(single_action_space, policy_recurrent_hidden).to(device)
         if environment_mode == "single":
             policy.set_hidden_state(policy.init_hidden_state(batch_size=1))
         else:
@@ -159,7 +159,7 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
             num_layers=2,
             batch_first=True
         )
-        value_network = GRUValueNetwork(gru_net=value_recurrent_hidden)
+        value_network = GRUValueNetwork(gru_net=value_recurrent_hidden).to(device)
         if environment_mode == "single":
             value_network.set_hidden_state(value_network.init_hidden_state(batch_size=1))
         else:
@@ -182,4 +182,5 @@ def assert_valid_types(
 
 # --- Only execute the tests if run directly ---
 if __name__ == "__main__":
-    test_both_network_types(n_envs = 3, num_steps = 4, network_types=["feedforward", "recurrent"], action_types=["continuous", "discrete"], environment_modes=["multiple", "single"])
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    test_both_network_types(n_envs = 3, num_steps = 4, network_types=["feedforward", "recurrent"], action_types=["continuous", "discrete"], environment_modes=["multiple", "single"], device=device)

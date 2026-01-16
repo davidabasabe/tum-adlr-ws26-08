@@ -49,7 +49,7 @@ class BasePolicyNetwork(nn.Module, ABC):
         pass
 
     @abstractmethod
-    def get_log_prob(self, obs, action):
+    def get_log_prob_and_entropy(self, obs, action):
         pass
 
 class FeedForwardPolicyNetwork(BasePolicyNetwork):
@@ -93,14 +93,14 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
                 "There are no layers with out_features. This is not supported."
             )
 
-        last_out_features = last_layer.out_features
+        self.last_out_features = last_layer.out_features
 
         # Output layer
         if self.action_type == "continuous":
-            self.action_mean = nn.Linear(last_out_features, self.action_dimension)
+            self.action_mean = nn.Linear(self.last_out_features, self.action_dimension)
             self.log_std = nn.Parameter(torch.zeros(self.action_dimension))
         else:
-            self.action_logits = nn.Linear(last_out_features, self.action_dimension)
+            self.action_logits = nn.Linear(self.last_out_features, self.action_dimension)
     
     def forward(self, obs):
         """
@@ -148,30 +148,31 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
         obs = obs.to(device)
 
         # Ensure batch dimension
-        single_state = obs.ndim == 1
+        single_state = obs.ndim == 1 #(D,)
         if single_state:
-            obs = obs.unsqueeze(0)
+            obs = obs.unsqueeze(0) # -> (N,D)
+
+        # no checking for ndim still works
 
         if self.action_type == "continuous":
             dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
-            entropies = dist.entropy()
+            #entropies = dist.entropy().sum(dim=-1)
             actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
 
-            actions = actions.detach().cpu().numpy()
-            log_probs = log_probs.detach()
-            entropies = entropies.detach()
-
-        else:  # discrete
+            
+        else:  # discrete and multidiscrete
             dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions)
-            entropies = dist.entropy()
+            #entropies = dist.entropy()
 
-            actions = actions.detach().cpu().numpy()
-            log_probs = log_probs.detach()
-            entropies = entropies.detach()
+            
+        actions = actions.detach().cpu().numpy()
+        log_probs = log_probs.detach()
+        #entropies = entropies.detach()
+
 
         # Remove batch dimension if single state
         if single_state:
@@ -180,11 +181,11 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
             else:
                 actions = actions[0]
             log_probs = log_probs[0]
-            entropies = entropies[0]
+            #entropies = entropies[0]
 
-        return actions, log_probs, entropies
+        return actions, log_probs#, entropies
     
-    def get_log_prob(self, obs, action):
+    def get_log_prob_and_entropy(self, obs, action):
 
         device = next(self.parameters()).device
         if not torch.is_tensor(obs):
@@ -203,15 +204,17 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
             else:
                 action = action.to(device)
 
+        dist = self.forward(obs)
+        entropy = dist.entropy()
+
         if self.action_type == "continuous":
-            dist = self.forward(obs)
             log_prob = dist.log_prob(action).sum(dim=-1)
+            entropy = entropy.sum(dim=-1)
 
         else:
-            dist = self.forward(obs)
             log_prob = dist.log_prob(action)
 
-        return log_prob
+        return log_prob, entropy
 
     
     def get_deterministic_argmax_action(self, observation):
@@ -235,15 +238,14 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
         observation = observation.to(device)
 
         single_env = False
-        if observation.ndim == 1:
-            observation = observation.unsqueeze(0)
+        if observation.ndim == 1: # (D,)
+            observation = observation.unsqueeze(0) # -> (N,D)
             single_env = True
-    
-        if self.action_type == "continuous":
-            dist = self.forward(observation)
+
+        dist = self.forward(observation)
+        if self.action_type == "continuous": 
             action = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
-        else:
-            dist = self.forward(observation)
+        else: #(discrete and multidiscrete)
             action = torch.argmax(dist.probs, dim=-1)
     
         action = action.detach().cpu()
@@ -302,15 +304,16 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         out, self.hidden_state = self.gru_net(obs, self.hidden_state)  # out: (N, T, H)
 
         # Take last timestep hidden state
-        last_out = out[:, -1, :]  # (N, H) In GRU, the last hidden state is the output of the network -> no differentiation between h and output
+        #last_out = out[:, -1, :]  # (N, H) In GRU, the last hidden state is the output of the network 
+        #-> no differentiation between h and output
 
         # Compute action outputs
         if self.action_type == "continuous":
-            mean = self.action_mean(last_out)
+            mean = self.action_mean(out)
             std = torch.exp(self.log_std)
             dist = Normal(mean, std)
         else:
-            logits = self.action_logits(last_out)
+            logits = self.action_logits(out)
             dist = torch.distributions.Categorical(logits=logits)
         return dist
         
@@ -346,27 +349,30 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         # For batched inputs, but a single timestep
         elif obs.ndim == 2:
             obs = obs.unsqueeze(1)  # (N, 1, D)
+        elif obs.ndim == 3 and obs.shape[1] > 1:
+            raise ValueError("Sampling an action should have time dimension 1")
+        #else: # For (N, T, D) Case (Not useful for sampling 1 action, N, 1, D shape ensured before)
+        #    # Only take the last observation for the next prediction and restore (N, 1, D) shape
+        #    last_obs = obs[:, -1, :].unsqueeze(1) 
 
         if self.action_type == "continuous":
             dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
-            entropies = dist.entropy()
+            #entropies = dist.entropy(),sum(dim=-1)
             actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
-
-            actions = actions.detach().cpu().numpy()
-            log_probs = log_probs.detach()
-            entropies = entropies.detach()
 
         else:  # discrete
             dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions)
-            entropies = dist.entropy()
+            #entropies = dist.entropy()
 
-            actions = actions.detach().cpu().numpy()
-            log_probs = log_probs.detach()
-            entropies = entropies.detach()
+        # Forward returns (N, T, D) but action must be (N, D) for env input
+        actions = actions.squeeze(1)
+        actions = actions.detach().cpu().numpy()
+        log_probs = log_probs.detach()
+        #entropies = entropies.detach()
 
         # Remove batch dimension if single state
         if single_state:
@@ -375,11 +381,11 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             else:
                 actions = actions[0]
             log_probs = log_probs[0]
-            entropies = entropies[0]
+            #entropies = entropies[0]
 
-        return actions, log_probs, entropies
+        return actions, log_probs#, entropies
     
-    def get_log_prob(self, obs, action):
+    def get_log_prob_and_entropy(self, obs, action):
         device = next(self.parameters()).device
         if not torch.is_tensor(obs):
             obs = np.array(obs, dtype=np.float32)
@@ -397,15 +403,16 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             else:
                 action = action.to(device)
 
+        dist = self.forward(obs)
+        entropy = dist.entropy()
         if self.action_type == "continuous":
-            dist = self.forward(obs)
             log_prob = dist.log_prob(action).sum(dim=-1)
+            entropy = entropy.sum(dim=-1)
 
         else:
-            dist = self.forward(obs)
             log_prob = dist.log_prob(action)
 
-        return log_prob
+        return log_prob, entropy
 
     
     def get_deterministic_argmax_action(self, observation):
@@ -433,23 +440,27 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             single_env = True
         if observation.ndim == 2: # (N, D)
             observation = observation.unsqueeze(1) # (N, 1, D)
+        elif observation.ndim == 3 and observation.shape[1] > 1:
+            raise ValueError("Sampling an action should have time dimension 1")
     
         if self.action_type == "continuous":
             dist = self.forward(observation)
-            action = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
+            actions = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
         else:
             dist = self.forward(observation)
-            action = torch.argmax(dist.probs, dim=-1)
+            actions = torch.argmax(dist.probs, dim=-1)
     
-        action = action.detach().cpu()
+        # Forward returns (N, T, D) but action must be (N, D) for env input
+        actions = actions.squeeze(1)
+        actions = actions.detach().cpu()
     
         if single_env:
             if self.action_type == "continuous":
-                return action.squeeze(0).numpy()
+                return actions.squeeze(0).numpy()
             else:
-                return action.item()
+                return actions.item()
         
-        return action.numpy()
+        return actions.numpy()
     
     def init_hidden_state(self, batch_size, device=None):
         """

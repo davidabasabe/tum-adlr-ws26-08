@@ -94,6 +94,7 @@ class GRUValueNetwork(BaseValueNetwork):
             value: predicted value(s)
         """
         device = next(self.parameters()).device
+    
 
         # Convert to tensor
         if not torch.is_tensor(obs):
@@ -102,20 +103,17 @@ class GRUValueNetwork(BaseValueNetwork):
         obs = obs.to(device)
 
         # Ensure 3D: (N, T, D)
-        if obs.ndim == 1:  # single-step, single env
+        if obs.ndim == 1:  # assumption (D)
             obs = obs.unsqueeze(0).unsqueeze(1)  # (1, 1, D)
-        elif obs.ndim == 2:  # batch of single-step
+        elif obs.ndim == 2:  # batch of single-step (N,D) TODO: evtl eher (T,D) als assumption
             obs = obs.unsqueeze(1)  # (N, 1, D)
 
         # Pass through GRU
         out, self.hidden_state = self.gru_net(obs, self.hidden_state)  # out: (N, T, hidden_size)
 
-        # Take last timestep hidden state, again hidden state = output for GRUs
-        last_out = out[:, -1, :]  # (N, hidden_size)
-
         # FC layer handles GRU output
-        value = self.value_head(last_out)
-
+        value = self.value_head(out)
+        value = value.squeeze(-1) # values are scalar: (N,T,1) -> (N,T)
         return value
     
     def init_hidden_state(self, batch_size, device=None):

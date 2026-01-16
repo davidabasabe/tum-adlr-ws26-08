@@ -53,7 +53,7 @@ def RL2_training_loop(
         trial_trajectory_list = []
         for episode in range(episodes_per_trial):
                 obs, info = current_env.reset()
-                episode_trajectory  =  run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator)
+                episode_trajectory, ep_obs_metrics  =  run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator)
                 trial_trajectory_list.append(episode_trajectory)
                 # The objective under this formulation is to maximize the expected total discounted reward accumulated during a trial rather than a single episode
         #print(F"dummy: {dummy(3)}")

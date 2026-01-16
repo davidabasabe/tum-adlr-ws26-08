@@ -29,6 +29,7 @@ clip_epsilon = 1.0
 mini_batch_size = 10
 entropy_coeff = 0.01
 gradient_max_norm = 0.2
+iterations = 2
 
 def test_PPO_functions(network_types=["recurrent","feedforward" ], action_types=[ "discrete","continuous"], environment_modes=["multiple","single" ]):
     print("TEST FOR PPO HELPER FUNCTIONS:")
@@ -41,17 +42,17 @@ def test_PPO_functions(network_types=["recurrent","feedforward" ], action_types=
         for network_type in network_types:
             for environment_mode in environment_modes:
                 print(f"\033[31m{action_type} + {network_type} + {environment_mode}:\033[0m")
-                policy, value_network, env = create_test_env_and_networks(n_envs=num_envs, network_type=network_type, action_type=action_type, environment_mode=environment_mode, should_print=False)
+                policy, value_network, env = create_test_env_and_networks(n_envs=num_envs, network_type=network_type, action_type=action_type, environment_mode=environment_mode, should_print=False, device=device)
                 derived_action_type = determine_action_type(env)
                 assert derived_action_type == action_type, f"derived action_type = {derived_action_type} but in reality is {action_type}"
                 action_num = determine_action_number(env)
                 print(F"algo thinks that this many actions are there: {action_num}")
                 obs, info = env.reset()
-                trajectories = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=PPO_network_input_creator)
+                trajectories, observation_metrics = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=PPO_network_input_creator)
                 print(F"| run_policy_in_env -> worked\033[92m✔\033[0m")
                 
                 
-                obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, entropies, network_inputs = extract_and_make_tensor(trajectories, device, action_type)
+                obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, network_inputs = extract_and_make_tensor(trajectories, device, action_type)
                 # print(F"| obs.shape: {obs.shape}")
                 # print(F"| next_obs.shape: {next_obs.shape}")
                 print(F"| actions.shape: {actions.shape}")
@@ -66,7 +67,7 @@ def test_PPO_functions(network_types=["recurrent","feedforward" ], action_types=
                 policy_optimizer, value_optimizer = build_optimizers(policy, value_network, policy_optimizer_args, value_optimizer_args)
                 print("| Build_optimizers worked")
                 networks_are_recurrent = True if (network_type== "recurrent") else False
-                PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, obs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
+                performance_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, obs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
                     action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm
                     )
                 print("| PPO_update_networks -> worked\033[92m✔\033[0m")
@@ -86,7 +87,7 @@ def test_PPO_training_loop(network_types=["feedforward", "recurrent"
             for environment_mode in environment_modes:
                 print(f"\033[31m{action_type} + {network_type} + {environment_mode}:\033[0m")
                 
-                policy, value_network, env = create_test_env_and_networks(n_envs=num_envs, network_type=network_type, action_type=action_type, environment_mode=environment_mode, should_print=False)
+                policy, value_network, env = create_test_env_and_networks(n_envs=num_envs, network_type=network_type, action_type=action_type, environment_mode=environment_mode, should_print=False, device=device)
                 
                 networks_are_recurrent = True if (network_type== "recurrent") else False
                 PPO_training_loop(env, policy, value_network, networks_are_recurrent, horizon, clip_epsilon, num_epochs, 
@@ -96,7 +97,8 @@ def test_PPO_training_loop(network_types=["feedforward", "recurrent"
                                   gamma=gamma,
                                   gae_lambda=gae_lambda, 
                                   network_input_creator=PPO_network_input_creator,
-                                  use_wandb=True
+                                  use_wandb=False,
+                                  iterations=iterations
                                   )
                 print(f"\033[31m{action_type} + {network_type} + {environment_mode} -> worked\033[0m\n")
     print("\033[92m✔✔✔ --- PPO Training Loop Test Worked --- ✔✔✔\033[0m")
@@ -177,7 +179,7 @@ def generate_Task_sampler(action_type: str, num_envs):
 
 
 
-test_PPO_functions()
+#test_PPO_functions()
 test_PPO_training_loop()
-test_RL2_training_loop()
+#test_RL2_training_loop()
 

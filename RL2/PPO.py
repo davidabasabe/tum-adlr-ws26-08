@@ -19,7 +19,7 @@ from .utils import determine_action_type
 from  .utils import extract_and_make_tensor
 from .utils import determine_action_number
 
-def check_arguments(
+def check_ppo_arguments(
         env: gym.Env,
         policy: BasePolicyNetwork,
         value_network: BaseValueNetwork
@@ -43,32 +43,34 @@ def PPO_training_loop(
         gamma,
         gae_lambda,
         network_input_creator,
-        policy_optimizer=None, 
-        value_optimizer=None,
+        iterations,
+        policy_optimizer_args=None, 
+        value_optimizer_args=None,
         device=torch.device("cuda" if torch.cuda.is_available() else "cpu"),
         use_wandb : bool = False,
         ):
     
-    check_arguments(env=env, policy=policy, value_network=value_network)
-    #policy=policy.to(device)
-    #value_network=value_network.to(device)
-    #policy_optimizer, value_optimizer = build_optimizers(policy=policy, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
+    check_ppo_arguments(env=env, policy=policy, value_network=value_network)
+    policy=policy.to(device)
+    value_network=value_network.to(device)
+    policy_optimizer, value_optimizer = build_optimizers(policy=policy, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
     action_type = determine_action_type(env)
-    obs, info = env.reset()
-    trajectories, observation_metrics = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=network_input_creator)
-    obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, entropies, network_inputs= extract_and_make_tensor(trajectories, device, action_type)
-    advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, obs, next_obs, gamma=gamma, gae_lambda=gae_lambda, network_input_creator=network_input_creator ,device=device, env=env, next_obs=next_obs)
-    #policy_optimizer, value_optimizer = build_optimizers(policy, value_network, policy_optimizer_args, value_optimizer_args)
-    training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, obs, actions, old_log_probs, advantages, returns, entropies, networks_are_recurrent,
-        action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm)
-    
-    overall_metrics = observation_metrics | training_metrics
+    for iteration in range(iterations):
+        obs, info = env.reset()
+        print(f"\n=== Iteration {iteration + 1}/{iterations} ===")
+        trajectories, observation_metrics = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=network_input_creator)
+        obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, network_inputs= extract_and_make_tensor(trajectories, device, action_type)
+        advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, gamma=gamma, gae_lambda=gae_lambda, network_inputs=network_inputs ,device=device)
+        training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, obs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
+            action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm)
 
-    for key, value in overall_metrics.items():
-        print(f"{key}: {value}")
-    
-    if use_wandb:
-        wandb.log(overall_metrics)   
+        overall_metrics = observation_metrics | training_metrics
+
+        for key, value in overall_metrics.items():
+            print(f"{key}: {value}")
+
+        if use_wandb:
+            wandb.log(overall_metrics)   
 
 def run_policy_in_env(
         policy: BasePolicyNetwork,
@@ -85,8 +87,8 @@ def run_policy_in_env(
             "truncated": [],
             "info": [],
             "log_prob": [],
-            "entropies": [],
-            "network_inputs": []
+            "network_inputs": [],
+        
         }    
     is_vectorized = isinstance(env.unwrapped, gym.vector.VectorEnv) if hasattr(env, 'unwrapped') else False
     
@@ -110,14 +112,22 @@ def run_policy_in_env(
     # Previous done
     prev_dones = torch.ones(batch_size, 1)  # episode start signal
     num_actions = determine_action_number(env)
+    action_type = determine_action_type(env)
+
+    network_input = network_input_creator(start_obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=None)
+    #if network_input.ndim == 3 and network_input.shape[1] == 1:
+    #    trajectories["network_inputs"].append(network_input[:, 0, :])  # [N, D]
+    #else:
+    trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
     
     with torch.no_grad():
         obs = start_obs
-        action_type = determine_action_type(env)
+        
         for time_step in range(horizon):
-            network_input = network_input_creator(obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=None)
-            actions, log_probs, entropies = policy.sample_probabilistic_action(network_input)
+            actions, log_probs = policy.sample_probabilistic_action(network_input)
             next_obs, rewards, terminated, truncated, info = env.step(actions)
+            # Construct network input for next iteration
+            network_input = network_input_creator(next_obs, actions, rewards, terminated | truncated, action_type, num_actions, device=None)
             trajectories["obs"].append(obs)
             trajectories["action"].append(actions)
             trajectories["reward"].append(rewards)
@@ -126,12 +136,13 @@ def run_policy_in_env(
             trajectories["truncated"].append(truncated)
             trajectories["info"].append(info)
             trajectories["log_prob"].append(log_probs)
-            trajectories["entropies"].append(entropies)
+            #trajectories["entropies"].append(entropies)
             # If T dimension exists and is 1, remove it; otherwise keep as-is
-            if network_input.ndim == 3 and network_input.shape[1] == 1:
-                trajectories["network_inputs"].append(network_input[:, 0, :])  # [N, D]
-            else:
-                trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
+            #if network_input.ndim == 3 and network_input.shape[1] == 1:
+            #    trajectories["network_inputs"].append(network_input[:, 0, :])  # [N, D]
+            #else:
+            # Network inputs is 1 element longer than the horizon to accomodate current and next inputs
+            trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
 
             # Check for pre horizon end
             if is_vectorized:
@@ -178,27 +189,31 @@ def run_policy_in_env(
     # print(F"dones.shape: {dones.shape}")
     # print(F"advantages.shape (when they are only zero): {advantages.shape}")
 
-def compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, obs, actions, next_obs, gamma, gae_lambda, network_input_creator, env, device):
-    N, T, D = obs.shape
+def compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, gamma, gae_lambda, network_inputs, device):
+    N, T, _ = rewards.shape
     dones = terminateds | truncateds  # [N, T, 1]
 
     # Reset hidden state if value network is recurrent
     if hasattr(value_network, "reset_hidden_state"):
         value_network.reset_hidden_state(batch_size=N, device=device)
-    action_type = determine_action_type(env)
-    num_actions = determine_action_number(env)
+    #action_type = determine_action_type(env)
+    #num_actions = determine_action_number(env)
     # next_obs, prev_action, prev_reward, prev_done, action_type, num_actions, device=None
 
     with torch.no_grad():
-        value_inputs = network_input_creator(obs, actions, rewards, dones, action_type, num_actions, device)
-        values = value_network(value_inputs).squeeze(-1)
-        if values.ndim == 1:
-            values = values.unsqueeze(0)    
+        value_inputs = network_inputs[:, :T, :]
+        values = value_network(value_inputs) 
+        if values.ndim == 1: #assumption: (T)
+            values = values.unsqueeze(0)   # -> (1, T) 
+        elif values.ndim == 3:# Assumption: (N, T, 1)
+            values = values.squeeze(-1) # -> (N, T) -> Values are always scalar
 
-        next_value_inputs = network_input_creator(next_obs, actions, rewards, dones, action_type, num_actions, device)
-        next_values = value_network(next_value_inputs).squeeze(-1)
+        next_value_inputs = network_inputs[:, 1:, :]
+        next_values = value_network(next_value_inputs)
         if next_values.ndim == 1:
             next_values = next_values.unsqueeze(0)
+        elif next_values.ndim == 3:# Assumption: (N, T, 1)
+            next_values = next_values.squeeze(-1) # -> (N, T) -> Values are always scalar
         next_values = next_values * (1.0 - terminateds.squeeze(-1).float())
 
     advantages = torch.zeros_like(values, device=device)
@@ -231,7 +246,6 @@ def PPO_update_networks(
         old_log_probs, 
         advantages, 
         returns,
-        entropies,
         networks_are_recurrent: bool,
         action_type: str,
         clip_epsilon: float,
@@ -248,10 +262,8 @@ def PPO_update_networks(
         obs = obs.reshape(N*T, D)
         if action_type == "continuous":
             actions = actions.reshape(N*T, actions.shape[-1])
-            entropies = entropies.sum(dim=-1)
         else:  # discrete
             actions = actions.reshape(N*T)
-        entropies = entropies.reshape(N*T, 1)
         old_log_probs = old_log_probs.reshape(N*T)
         advantages = advantages.reshape(N*T, 1)  # preserve last dim
         returns = returns.reshape(N*T, 1)        # preserve last dim    
@@ -280,7 +292,6 @@ def PPO_update_networks(
             old_log_probs_batch = old_log_probs[idx]
             returns_batch = returns[idx]
             advantages_batch = advantages[idx]
-            entropies_batch = entropies[idx]
 
             if (old_log_probs_batch.ndim == 3):
                 old_log_probs_batch = old_log_probs_batch.squeeze(-1)
@@ -292,7 +303,7 @@ def PPO_update_networks(
                 policy.reset_hidden_state(batch_size=num_samples, device=obs.device)
                 value_network.reset_hidden_state(batch_size=num_samples, device=obs.device)
             # -- For the policy --
-            new_log_probs_batch = policy.get_log_prob(obs_batch, actions_batch)
+            new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(obs_batch, actions_batch)
             #print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
             ratios = torch.exp(new_log_probs_batch - old_log_probs_batch)
             unclippeds = ratios * advantages_batch
@@ -310,8 +321,8 @@ def PPO_update_networks(
             value_preds = value_network(obs_batch)
             if returns_batch.ndim == 3 and returns_batch.shape[-1] == 1:
                 returns_batch = returns_batch.squeeze(-1)  # shape -> (N, T)
-            if returns_batch.ndim == 2 and returns_batch.shape[0] == 1:
-                returns_batch = returns_batch.squeeze(0)  # shape -> (T)
+            #if returns_batch.ndim == 2 and returns_batch.shape[0] == 1:
+            #    returns_batch = returns_batch.squeeze(0)  # shape -> (T)
             # if (current_index == 0 and epoch == 0):
             #     print(F"shape of value_preds: {value_preds.shape}")
             #     print(F"shape of returns_batch: {returns_batch.shape}")

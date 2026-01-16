@@ -135,7 +135,7 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
         ).squeeze(-1)        # (N,T,1) → (N,T)
     else:
         raise ValueError(f"Unknown action_type: {action_type}")
-    entropies = to_tensor_and_format(trajectories["entropies"], device, dtype=torch.float32, is_scalar=False)
+    #entropies = to_tensor_and_format(trajectories["entropies"], device, dtype=torch.float32, is_scalar=False)
 
     # Scalars
     rewards = to_tensor_and_format(trajectories["reward"], device, dtype=torch.float32, is_scalar=True)
@@ -146,7 +146,7 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
 
     infos = trajectories["info"]
 
-    return obs, actions, rewards, next_obs, terminateds, truncateds, infos, log_probs, entropies, network_inputs
+    return obs, actions, rewards, next_obs, terminateds, truncateds, infos, log_probs, network_inputs
 
 def build_optimizers(policy, value_network, 
                      policy_optimizer_args, value_optimizer_args,
