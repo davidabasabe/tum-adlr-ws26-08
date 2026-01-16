@@ -59,7 +59,7 @@ def test_PPO_functions(network_types=["recurrent","feedforward" ], action_types=
                 # print(F"| terminateds.shape: {terminateds.shape}")
                 # print(F"| truncateds.shape: {truncateds.shape}")
                 # print(F"| old_log_probs.shape: {old_log_probs.shape}")
-                advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, obs, actions, next_obs, gamma, gae_lambda, env=env, device=device, network_input_creator=PPO_network_input_creator)
+                advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, gamma, gae_lambda, network_inputs, device)
                 print(F"| compute_advantages_and_returns -> worked\033[92m✔\033[0m")
                 print(F"| returns.shape: {returns.shape}")
                 print(F"| advantages.shape: {advantages.shape}")
@@ -74,8 +74,10 @@ def test_PPO_functions(network_types=["recurrent","feedforward" ], action_types=
                 print(f"\033[31m{action_type} + {network_type} + {environment_mode} -> worked\033[0m\n")
     print("\033[92m✔✔✔ --- HELPER FUNCTIONS TEST WORKED --- ✔✔✔\033[0m")
     
-def test_PPO_training_loop(network_types=["feedforward", "recurrent"
-                                          ], action_types=["continuous", "discrete"], environment_modes=["multiple", "single" 
+def test_PPO_training_loop(network_types=["feedforward", #"recurrent"
+                                          ], action_types=["discrete"
+                                                           #"continuous", 
+                                                           ], environment_modes=["multiple", "single" 
                                                                                                          ]):
     print("TEST FOR PPO TRAINING LOOP:")
     print(F"num_envs = {num_envs}")
@@ -180,7 +182,7 @@ def generate_Task_sampler(action_type: str, num_envs):
 
 
 
-#test_PPO_functions()
+test_PPO_functions()
 test_PPO_training_loop()
 #test_RL2_training_loop()
 

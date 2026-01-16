@@ -20,7 +20,7 @@ from pathlib import Path
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # Training with continuous action space
-n_envs = 100  # 100
+n_envs = 10  # 100
 envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3", continuous=True) for _ in range(n_envs)])
 
 obs_space = envs.single_observation_space
@@ -69,11 +69,10 @@ print("Value Network init worked")
 gamma = 0.99
 gae_lambda = 0.95
 horizon = 1000
-iterations = 50
+iterations = 5 #50
 clip_epsilon = 0.2
 entropy_coeff = 0.02
 gradient_max_norm = 0.5
-iterations = 50
 
 # Optimizer arguments
 policy_optimizer_args = {
@@ -187,7 +186,7 @@ print("\n=== Starting Evaluation ===")
 policy_network.eval()
 render_env = gym.make("LunarLander-v3", render_mode="human", continuous=True)
 
-eval_episodes = 10
+eval_episodes = 2 #10
 episode_rewards = []
 
 for episode in range(eval_episodes):

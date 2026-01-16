@@ -310,8 +310,9 @@ def PPO_update_networks(
                 value_network.reset_hidden_state(batch_size=batch_size, device=obs.device)
             # -- For the policy --
             new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(obs_batch, actions_batch)
-            print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
-            print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
+            # print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
+            # print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
+            assert new_log_probs_batch.shape == old_log_probs_batch.shape, f"Shape mismatch: value_preds {new_log_probs_batch.shape}, returns_batch {old_log_probs_batch.shape}"
             ratios = torch.exp(new_log_probs_batch - old_log_probs_batch)
             unclippeds = ratios * advantages_batch
             clippeds = torch.clamp(ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * advantages_batch
@@ -326,15 +327,21 @@ def PPO_update_networks(
             policy_optimizer.step()
             # -- For the value_network --
             value_preds = value_network(obs_batch)
+            if value_preds.shape[0] == 1: # (1,T,?) -> (T,?) (happens for single env)
+                value_preds = value_preds.squeeze(0)
+            if value_preds.shape[-1] == 1: # 
+                value_preds = value_preds.squeeze(-1)
             if returns_batch.ndim == 3 and returns_batch.shape[-1] == 1:
                 returns_batch = returns_batch.squeeze(-1)  # shape -> (N, T)
-            #if returns_batch.ndim == 2 and returns_batch.shape[0] == 1:
-            #    returns_batch = returns_batch.squeeze(0)  # shape -> (T)
-            # if (current_index == 0 and epoch == 0):
-            #     print(F"shape of value_preds: {value_preds.shape}")
-            #     print(F"shape of returns_batch: {returns_batch.shape}")
-            #     print(f"value_preds requires grad? {value_preds.requires_grad}")
-            #     print(f"returns_batch requires grad? {returns_batch.requires_grad}")
+            if returns_batch.ndim == 2 and returns_batch.shape[0] == 1:
+               returns_batch = returns_batch.squeeze(0)  # shape -> (T)
+            #if (current_index == 0 and epoch == 0):
+            # print(F"shape of value_preds: {value_preds.shape}")
+            # print(F"shape of returns_batch: {returns_batch.shape}")
+            # print(f"value_preds requires grad? {value_preds.requires_grad}")
+            # print(f"returns_batch requires grad? {returns_batch.requires_grad}")
+            assert value_preds.shape == returns_batch.shape, f"Shape mismatch: value_preds {value_preds.shape}, returns_batch {returns_batch.shape}"
+
             value_loss = value_loss_function(value_preds, returns_batch)
             value_optimizer.zero_grad()
             value_loss.backward()
