@@ -16,6 +16,9 @@ import numpy as np
 import time
 from pathlib import Path
 
+# Device
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
 # Training with continuous action space
 n_envs = 100  # 100
 envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3", continuous=True) for _ in range(n_envs)])
@@ -84,13 +87,15 @@ value_optimizer_args = {
     "betas": (0.9, 0.999)
 }
 
+policy = policy_network.to(device)
+value_network = value_network.to(device)
+
 policy_optimizer, value_optimizer = build_optimizers(policy=policy_network, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
 
-num_epochs = 10
+num_epochs = 3
 mini_batch_size = 1024
 
-# Device
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
 
 # W&B Configuration
 use_wandb = False
@@ -140,8 +145,8 @@ def simple_network_input_creator(obs, prev_actions, prev_rewards, prev_dones,
     # This ensures we don't double-preprocess
     return obs
 
-policy = policy_network.to(device)
-value_network = value_network.to(device)
+policy.train()
+value_network.train()
 
 # Training loop
 try:
@@ -150,7 +155,7 @@ try:
         
         PPO_training_loop(
             env=envs,
-            policy=policy_network,
+            policy=policy,
             value_network=value_network,
             networks_are_recurrent=False,  # Feedforward networks
             horizon=horizon,

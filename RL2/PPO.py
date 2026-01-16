@@ -50,8 +50,8 @@ def PPO_training_loop(
         ):
     
     check_arguments(env=env, policy=policy, value_network=value_network)
-    policy=policy.to(device)
-    value_network=value_network.to(device)
+    #policy=policy.to(device)
+    #value_network=value_network.to(device)
     #policy_optimizer, value_optimizer = build_optimizers(policy=policy, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
     action_type = determine_action_type(env)
     obs, info = env.reset()
