@@ -255,6 +255,7 @@ def PPO_update_networks(
         ):
     
     advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+    
     value_loss_function = nn.MSELoss() 
     ## Distinguish recurrent vs. Feedforward Networks for shape preprocessing
     N, T, D = obs.shape
@@ -270,6 +271,10 @@ def PPO_update_networks(
         num_samples = N*T
     else:
         num_samples = N
+
+    advantages = advantages.detach()
+    old_log_probs = old_log_probs.detach()
+
 
     policy_ratios = []
     entropy_losses = []
@@ -300,8 +305,9 @@ def PPO_update_networks(
             
             
             if networks_are_recurrent:
-                policy.reset_hidden_state(batch_size=num_samples, device=obs.device)
-                value_network.reset_hidden_state(batch_size=num_samples, device=obs.device)
+                batch_size = len(idx)
+                policy.reset_hidden_state(batch_size=batch_size, device=obs.device)
+                value_network.reset_hidden_state(batch_size=batch_size, device=obs.device)
             # -- For the policy --
             new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(obs_batch, actions_batch)
             #print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
