@@ -28,6 +28,10 @@ def check_ppo_arguments(
     f"Expected env to be gym.Env, SyncVectorEnv, or AsyncVectorEnv, but got {type(env).__name__}"
     assert isinstance(policy, BasePolicyNetwork), f"Expected policy to be AbstractPolicyNetwork, but got {type(policy).__name__}"
     assert isinstance(value_network, BaseValueNetwork), f"Expected value_network to be AbstractValueNetwork, but got {type(value_network).__name__}"
+    action_number = determine_action_number(env)
+    print(F"action_number is: {action_number}")
+    action_dim_of_policy = policy.action_dimension
+    print(F"action_dim of policy is: {action_dim_of_policy}")
 
 def PPO_training_loop(
         env: gym.Env,
