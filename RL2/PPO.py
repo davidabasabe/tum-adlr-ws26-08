@@ -266,8 +266,8 @@ def PPO_update_networks(
         else:  # discrete
             actions = actions.reshape(N*T)
         old_log_probs = old_log_probs.reshape(N*T)
-        advantages = advantages.reshape(N*T, 1)  # preserve last dim
-        returns = returns.reshape(N*T, 1)        # preserve last dim    
+        advantages = advantages.reshape(N*T)  
+        returns = returns.reshape(N*T)           
         num_samples = N*T
     else:
         num_samples = N
@@ -310,7 +310,8 @@ def PPO_update_networks(
                 value_network.reset_hidden_state(batch_size=batch_size, device=obs.device)
             # -- For the policy --
             new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(obs_batch, actions_batch)
-            #print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
+            print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
+            print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
             ratios = torch.exp(new_log_probs_batch - old_log_probs_batch)
             unclippeds = ratios * advantages_batch
             clippeds = torch.clamp(ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * advantages_batch

@@ -90,6 +90,7 @@ def test_PPO_training_loop(network_types=["feedforward", "recurrent"
                 policy, value_network, env = create_test_env_and_networks(n_envs=num_envs, network_type=network_type, action_type=action_type, environment_mode=environment_mode, should_print=False, device=device)
                 
                 networks_are_recurrent = True if (network_type== "recurrent") else False
+                print(F"does algo think the networks are recurrent: {networks_are_recurrent}")
                 PPO_training_loop(env, policy, value_network, networks_are_recurrent, horizon, clip_epsilon, num_epochs, 
                                   mini_batch_size=mini_batch_size,
                                   entropy_coeff=entropy_coeff,
