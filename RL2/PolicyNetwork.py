@@ -315,7 +315,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         return dist
         
     # MUST DETACH H FOR EVERY PPO STEP!!!!
-    def sample_probabilistic_action(self, obs, h):
+    def sample_probabilistic_action(self, obs):
         """
         Samples an action from the policy distribution and computes its log probability.
 
@@ -469,3 +469,6 @@ class GRUPolicyNetwork(BasePolicyNetwork):
 
         h0 = torch.zeros(self.gru_net.num_layers, batch_size, self.gru_net.hidden_size, device=device)
         return h0
+    
+    def reset_hidden_state(self, batch_size, device=None):
+        self.hidden_state = self.init_hidden_state(batch_size=batch_size, device=device)

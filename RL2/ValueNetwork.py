@@ -136,6 +136,9 @@ class GRUValueNetwork(BaseValueNetwork):
 
         h0 = torch.zeros(self.gru_net.num_layers, batch_size, self.gru_net.hidden_size, device=device)
         return h0
+    
+    def reset_hidden_state(self, batch_size, device=None):
+        self.hidden_state = self.init_hidden_state(batch_size=batch_size, device=device)
 
 
         

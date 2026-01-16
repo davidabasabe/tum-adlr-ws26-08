@@ -47,13 +47,6 @@ def test_both_network_types(n_envs, num_steps, network_types=["feedforward", "re
                 policy, value_network, env = create_test_env_and_networks(n_envs, network_type=network_type, action_type=action_type, environment_mode=environment_mode)
                 # --- Run the policy some times in the env ---
                 obs, info = env.reset()
-                if network_type == "recurrent":
-                    if environment_mode == "single":
-                        h0 = policy.init_hidden_state(batch_size=1)
-                        h0_v = value_network.init_hidden_state(batch_size=1)
-                    else:
-                        h0 = policy.init_hidden_state(batch_size=n_envs)
-                        h0_v = value_network.init_hidden_state(batch_size=n_envs)
                 with torch.no_grad():
                     for step in range(num_steps):
                         action, logprob, entropy = policy.sample_probabilistic_action(obs)
@@ -156,9 +149,9 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
         )
         policy = GRUPolicyNetwork(single_action_space, policy_recurrent_hidden)
         if environment_mode == "single":
-            policy.init_hidden_state(batch_size=1)
+            policy.set_hidden_state(policy.init_hidden_state(batch_size=1))
         else:
-            policy.init_hidden_state(batch_size=n_envs)
+            policy.set_hidden_state(policy.init_hidden_state(batch_size=n_envs))
 
         value_recurrent_hidden = nn.GRU(
             input_size=input_dim,
@@ -168,9 +161,9 @@ def create_test_env_and_networks(n_envs, network_type, action_type, environment_
         )
         value_network = GRUValueNetwork(gru_net=value_recurrent_hidden)
         if environment_mode == "single":
-            value_network.init_hidden_state(batch_size=1)
+            value_network.set_hidden_state(value_network.init_hidden_state(batch_size=1))
         else:
-            value_network.init_hidden_state(batch_size=n_envs)
+            value_network.set_hidden_state(value_network.init_hidden_state(batch_size=n_envs))
 
     return policy, value_network, env
 

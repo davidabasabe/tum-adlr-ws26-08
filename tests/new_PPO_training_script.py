@@ -5,7 +5,7 @@ import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import gymnasium as gym
-from RL2.PPO import PPO_training_loop, build_optimizers
+from RL2.new_PPO import PPO_training_loop, build_optimizers
 from RL2.ValueNetwork import FeedForwardValueNetwork
 from RL2.PolicyNetwork import FeedForwardPolicyNetwork
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 # Training with continuous action space
-n_envs = 3  # 100
+n_envs = 100  # 100
 envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3", continuous=True) for _ in range(n_envs)])
 
 obs_space = envs.single_observation_space
@@ -139,6 +139,9 @@ def simple_network_input_creator(obs, prev_actions, prev_rewards, prev_dones,
     # Just return the raw observation - let the network handle preprocessing
     # This ensures we don't double-preprocess
     return obs
+
+policy = policy_network.to(device)
+value_network = value_network.to(device)
 
 # Training loop
 try:
