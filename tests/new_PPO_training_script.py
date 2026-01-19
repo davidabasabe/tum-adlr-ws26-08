@@ -138,7 +138,10 @@ def simple_network_input_creator(obs, prev_actions, prev_rewards, prev_dones,
     # This ensures we don't double-preprocess
     return obs
 
-
+# Before training
+print("Initial policy params sample:")
+for name, param in list(policy_network.named_parameters())[:2]:
+    print(f"{name}: {param.data.flatten()[:5]}")
 # Training loop
 try:
         
@@ -180,7 +183,10 @@ finally:
     torch.save(policy_network.state_dict(), f"models/{timestamp}/{policy_name}")
     torch.save(value_network.state_dict(), f"models/{timestamp}/{value_net_name}")
     print("Training completed")
-
+# After training  
+print("\nFinal policy params sample:")
+for name, param in list(policy_network.named_parameters())[:2]:
+    print(f"{name}: {param.data.flatten()[:5]}")
 # Evaluation
 print("\n=== Starting Evaluation ===")
 policy_network.eval()

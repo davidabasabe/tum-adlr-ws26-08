@@ -95,6 +95,7 @@ def run_policy_in_env(
         
         }    
     is_vectorized = isinstance(env.unwrapped, gym.vector.VectorEnv) if hasattr(env, 'unwrapped') else False
+    print(F"Algo thinks that env is vectorized: {is_vectorized}")
     
     # --- Initialize dummy (all zero) previous rewards/actions/etc in case the network input creator needs it (as in RL2) ---
     #print(F"start_obs.shape: {start_obs.shape}")
@@ -155,6 +156,7 @@ def run_policy_in_env(
                     break
             else:
                 if terminated or truncated:
+                    print(f"premature termination in time step {time_step} of {horizon}")
                     break
             # for next time_step:
             obs = next_obs
