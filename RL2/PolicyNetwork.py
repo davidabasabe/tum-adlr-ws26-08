@@ -159,7 +159,8 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
             #entropies = dist.entropy().sum(dim=-1)
-            actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
+            # Change on 19.1.2026: commented next line
+            #actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
 
             
         else:  # discrete and multidiscrete

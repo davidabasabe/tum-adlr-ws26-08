@@ -64,7 +64,24 @@ def PPO_training_loop(
         print(f"\n=== Iteration {iteration + 1}/{iterations} ===")
         trajectories, observation_metrics = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=network_input_creator)
         obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, network_inputs= extract_and_make_tensor(trajectories, device, action_type)
+        # In your training loop, right after extracting tensors
+        print(f"Policy std parameter: {policy.log_std.exp() if hasattr(policy, 'log_std') else 'N/A'}")
         advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, gamma=gamma, gae_lambda=gae_lambda, network_inputs=network_inputs ,device=device)
+        print(f"Advantages - min: {advantages.min():.2f}, max: {advantages.max():.2f}, mean: {advantages.mean():.2f}, std: {advantages.std():.2f}")
+        print(f"Returns - min: {returns.min():.2f}, max: {returns.max():.2f}")
+        # Match the exact shape from rollout - use the first network_input
+        with torch.no_grad():
+            # network_inputs has shape [N, T+1, obs_dim] after extract_and_make_tensor
+            # Get the network input that was used for the first action
+            first_network_input = network_inputs[:, 0, :]  # [N, obs_dim]
+            first_actions = actions[:, 0]  # [N, action_dim] or [N] for discrete
+            
+            test_log_prob, _ = policy.get_log_prob_and_entropy(first_network_input, first_actions)
+            old_squeezed = old_log_probs[:, 0].squeeze(-1)  # Shape: [N]
+            
+            print(f"Old log_probs (first timestep): {old_squeezed}")
+            print(f"Recomputed log_probs: {test_log_prob}")
+            print(f"Difference: {(old_squeezed - test_log_prob).abs().mean():.6f}")
         training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, obs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
             action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm)
 
@@ -222,6 +239,9 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
         elif next_values.ndim == 3:# Assumption: (N, T, 1)
             next_values = next_values.squeeze(-1) # -> (N, T) -> Values are always scalar
         next_values = next_values * (1.0 - terminateds.squeeze(-1).float())
+    print(f"Values - min: {values.min():.2f}, max: {values.max():.2f}, mean: {values.mean():.2f}")
+    print(f"Next values - min: {next_values.min():.2f}, max: {next_values.max():.2f}")
+    print(f"Rewards - min: {rewards.min():.2f}, max: {rewards.max():.2f}, mean: {rewards.mean():.2f}")
 
     advantages = torch.zeros_like(values, device=device)
     gae = torch.zeros(N, device=device)   # scalar per environment
@@ -361,6 +381,15 @@ def PPO_update_networks(
             # Storing values for logging
             kl_div = (old_log_probs_batch - new_log_probs_batch).mean().item()
             kl_divs.append(kl_div)
+            # EARLY STOPPING
+            if len(kl_divs) > 0 and np.mean(kl_divs) > 0.015:  # target_kl threshold
+                print(f"Early stop at epoch {epoch} due to KL={np.mean(kl_divs):.4f}")
+                return {
+                    "Policy Loss": np.mean(policy_losses) if policy_losses else 0,
+                    "Value Loss": np.mean(value_losses) if value_losses else 0,
+                    "Entropy": np.mean(entropy_losses) if entropy_losses else 0,
+                    "Approx KL Divergence": np.mean(kl_divs)
+                }
             policy_ratios.append(ratios.mean().item())
             entropy_losses.append(entropy_loss.item())
             policy_losses.append(policy_loss.item())

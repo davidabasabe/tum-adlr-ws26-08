@@ -69,7 +69,7 @@ print("Value Network init worked")
 gamma = 0.99
 gae_lambda = 0.95
 horizon = 1000
-iterations = 5 #50
+iterations = 100 #50
 clip_epsilon = 0.2
 entropy_coeff = 0.02
 gradient_max_norm = 0.5

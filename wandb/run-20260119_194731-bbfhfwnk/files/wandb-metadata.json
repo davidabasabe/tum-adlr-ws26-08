@@ -1,0 +1,28 @@
+{
+  "os":  "Linux-6.17.10-100.fc41.x86_64-x86_64-with-glibc2.40",
+  "python":  "CPython 3.10.19",
+  "startedAt":  "2026-01-19T18:47:31.296073Z",
+  "program":  "/home/simon/Desktop/TUM/RoboticsCognitionandArtificialIntelligence/S2/ADLR/Project/tum-adlr-8/tests/minimal_training_script.py",
+  "codePath":  "tests/minimal_training_script.py",
+  "codePathLocal":  "tests/minimal_training_script.py",
+  "git":  {
+    "remote":  "git@github.com:davidabasabe/tum-adlr-8.git",
+    "commit":  "8a1e390df0a771845349af4f3d8b1f2f573c6bf6"
+  },
+  "email":  "spi2016@gmx.de",
+  "root":  "/home/simon/Desktop/TUM/RoboticsCognitionandArtificialIntelligence/S2/ADLR/Project/tum-adlr-8",
+  "host":  "fedora.fritz.box",
+  "executable":  "/home/simon/.conda/envs/adlrproject/bin/python",
+  "cpu_count":  8,
+  "cpu_count_logical":  16,
+  "disk":  {
+    "/":  {
+      "total":  "510405902336",
+      "used":  "93596659712"
+    }
+  },
+  "memory":  {
+    "total":  "15505756160"
+  },
+  "writerId":  "rviaxduhti3nu0vv84556w8buvdmwe3q"
+}
