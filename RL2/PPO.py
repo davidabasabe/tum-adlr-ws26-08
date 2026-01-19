@@ -151,6 +151,7 @@ def run_policy_in_env(
             # Check for pre horizon end
             if is_vectorized:
                 if np.all(terminated) or np.all(truncated):
+                    print(f"premature termination in time step {time_step} of {horizon}")
                     break
             else:
                 if terminated or truncated:
