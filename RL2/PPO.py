@@ -233,19 +233,30 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
     # next_obs, prev_action, prev_reward, prev_done, action_type, num_actions, device=None
 
     with torch.no_grad():
-        value_inputs = network_inputs[:, :T, :]
-        values = value_network(value_inputs) 
-        if values.ndim == 1: #assumption: (T)
-            values = values.unsqueeze(0)   # -> (1, T) 
-        elif values.ndim == 3:# Assumption: (N, T, 1)
-            values = values.squeeze(-1) # -> (N, T) -> Values are always scalar
+        #value_inputs = network_inputs[:, :T, :]
+        # Values from all T + 1 steps 
+        all_values = value_network(network_inputs)
 
-        next_value_inputs = network_inputs[:, 1:, :]
-        next_values = value_network(next_value_inputs)
-        if next_values.ndim == 1:
-            next_values = next_values.unsqueeze(0)
-        elif next_values.ndim == 3:# Assumption: (N, T, 1)
-            next_values = next_values.squeeze(-1) # -> (N, T) -> Values are always scalar
+        if all_values.ndim == 1: #assumption: (T)
+            all_values = all_values.unsqueeze(0)   # -> (1, T) 
+        elif all_values.ndim == 3:# Assumption: (N, T, 1)
+            all_values = all_values.squeeze(-1) # -> (N, T) -> Values are always scalar
+
+        # Current values from T steps
+        values = all_values[:, :T]
+        #if values.ndim == 1: #assumption: (T)
+        #    values = values.unsqueeze(0)   # -> (1, T) 
+        #elif values.ndim == 3:# Assumption: (N, T, 1)
+        #    values = values.squeeze(-1) # -> (N, T) -> Values are always scalar
+
+        #next_value_inputs = network_inputs[:, 1:, :]
+
+        # Next values from T timesteps
+        next_values = all_values[:, 1:]
+        #if next_values.ndim == 1:
+        #    next_values = next_values.unsqueeze(0)
+        #elif next_values.ndim == 3:# Assumption: (N, T, 1)
+        #    next_values = next_values.squeeze(-1) # -> (N, T) -> Values are always scalar
         next_values = next_values * (1.0 - terminateds.squeeze(-1).float())
     print(f"Values - min: {values.min():.2f}, max: {values.max():.2f}, mean: {values.mean():.2f}")
     print(f"Next values - min: {next_values.min():.2f}, max: {next_values.max():.2f}")
