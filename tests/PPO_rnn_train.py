@@ -49,9 +49,9 @@ hidden_size = 256
 num_layers = 2
 
 # Hyperparameters
-gamma = 0.99
-gae_lambda = 0.98
-horizon = 1000
+gamma = 0.995 # Consider gamma impacts advantages in the long run
+gae_lambda = 0.99 # Consider lambda impacts advantages in the long run
+horizon = 1000 # Consider horizon length impacts advantages in the long run
 iterations = 75
 clip_epsilon = 0.2
 entropy_coeff = 0.02

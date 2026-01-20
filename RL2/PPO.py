@@ -154,6 +154,9 @@ def run_policy_in_env(
     #    trajectories["network_inputs"].append(network_input[:, 0, :])  # [N, D]
     #else:
     trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
+
+    overall_rewards = []
+    current_rewards = np.zeros(batch_size)
     
     with torch.no_grad():
         obs = start_obs
@@ -179,6 +182,14 @@ def run_policy_in_env(
             # Network inputs is 1 element longer than the horizon to accomodate current and next inputs
             trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
 
+            # Track running rewards properly to handle early terminating environments
+            current_rewards += rewards  # shape: [batch_size]
+            done_flags = terminated | truncated
+            for e in range(batch_size):
+                if done_flags[e]:
+                    overall_rewards.append(current_rewards[e])
+                    current_rewards[e] = 0  # reset for next episode
+
             # Check for pre horizon end
             if is_vectorized:
                 if np.all(terminated) or np.all(truncated):
@@ -194,6 +205,7 @@ def run_policy_in_env(
             prev_rewards = rewards
             prev_dones = terminated | truncated
 
+
     terminated_arr = np.stack(trajectories["terminated"])  # [T, N] or [T, N, 1]
     if terminated_arr.ndim == 3:
         terminated_arr = terminated_arr.squeeze(-1)  # [T, N, 1] -> [T, N]
@@ -201,20 +213,16 @@ def run_policy_in_env(
     num_terminated = terminated_arr.any(axis=0).sum()  # any along time, sum across envs
     print(f"Trajectories that terminated naturally: {num_terminated}/{batch_size}")
 
-    # Logging observation metrics 
-    overall_rewards = np.stack(trajectories["reward"])
-
-    # Reshaping in order to make per-environment returns possible
-    if overall_rewards.ndim == 1:
-            overall_rewards = overall_rewards[:, None]
-
-    # Calculate per-environment episode returns
-    episode_rewards = overall_rewards.sum(axis=0)  # Shape: (n_envs,)
-
-    mean_reward = episode_rewards.mean()
-    max_reward = episode_rewards.max()
-    min_reward = episode_rewards.min()
-    std_reward = episode_rewards.std()
+    # --- Logging observation metrics using per-episode returns ---
+    if len(rewards) > 0:
+        rewards_array = np.array(overall_rewards)
+        mean_reward = rewards_array.mean()
+        max_reward = rewards_array.max()
+        min_reward = rewards_array.min()
+        std_reward = rewards_array.std()
+    else:
+        # If no episode ended during this rollout
+        mean_reward = max_reward = min_reward = std_reward = 0.0
 
     observation_metrics = {
         "Mean Rewards": mean_reward,
