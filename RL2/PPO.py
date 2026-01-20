@@ -62,19 +62,33 @@ def PPO_training_loop(
     for iteration in range(iterations):
         obs, info = env.reset()
         print(f"\n=== Iteration {iteration + 1}/{iterations} ===")
+
+        # Handle recurrent network hidden states
+        if networks_are_recurrent:
+            if isinstance(env.unwrapped, gym.vector.VectorEnv):
+                batch_size = obs.shape[0]
+            else:
+                batch_size = 1
+            policy.reset_hidden_state(batch_size=batch_size, device=device)
+
         trajectories, observation_metrics = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=network_input_creator)
         obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, network_inputs= extract_and_make_tensor(trajectories, device, action_type)
+
         # In your training loop, right after extracting tensors
         print(f"Policy std parameter: {policy.log_std.exp() if hasattr(policy, 'log_std') else 'N/A'}")
         advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, gamma=gamma, gae_lambda=gae_lambda, network_inputs=network_inputs ,device=device)
         print(f"Advantages - min: {advantages.min():.2f}, max: {advantages.max():.2f}, mean: {advantages.mean():.2f}, std: {advantages.std():.2f}")
         print(f"Returns - min: {returns.min():.2f}, max: {returns.max():.2f}")
+
         # Match the exact shape from rollout - use the first network_input
         with torch.no_grad():
             # network_inputs has shape [N, T+1, obs_dim] after extract_and_make_tensor
             # Get the network input that was used for the first action
+            policy.reset_hidden_state(batch_size=batch_size, device=device)
             first_network_input = network_inputs[:, 0, :]  # [N, obs_dim]
-            first_actions = actions[:, 0]  # [N, action_dim] or [N] for discrete
+            if networks_are_recurrent:
+                first_network_input = first_network_input.unsqueeze(1)
+            first_actions = actions[:, 0].unsqueeze(1)  # [N, action_dim] or [N] for discrete
             
             test_log_prob, _ = policy.get_log_prob_and_entropy(first_network_input, first_actions)
             old_squeezed = old_log_probs[:, 0].squeeze(-1)  # Shape: [N]
@@ -82,7 +96,7 @@ def PPO_training_loop(
             print(f"Old log_probs (first timestep): {old_squeezed}")
             print(f"Recomputed log_probs: {test_log_prob}")
             print(f"Difference: {(old_squeezed - test_log_prob).abs().mean():.6f}")
-        training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, obs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
+        training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, network_inputs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
             action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm)
 
         overall_metrics = observation_metrics | training_metrics
@@ -206,12 +220,6 @@ def run_policy_in_env(
     
     return trajectories, observation_metrics
 
-# print(F"gae.shape: {gae.shape}")
-    # print(F"values.shape: {values.shape}")
-    # print(F"next_values.shape: {next_values.shape}")
-    # print(F"rewards.shape: {rewards.shape}")
-    # print(F"dones.shape: {dones.shape}")
-    # print(F"advantages.shape (when they are only zero): {advantages.shape}")
 
 def compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, gamma, gae_lambda, network_inputs, device):
     N, T, _ = rewards.shape
@@ -268,7 +276,7 @@ def PPO_update_networks(
         policy_optimizer: torch.optim.Optimizer, 
         value_optimizer: torch.optim.Optimizer, 
         num_epochs, 
-        obs, 
+        network_inputs, 
         actions, 
         old_log_probs, 
         advantages, 
@@ -284,10 +292,15 @@ def PPO_update_networks(
     advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
     
     value_loss_function = nn.MSELoss() 
+
+    # Network inputs are T + 1 long to accomodate for next inputs and current inputs
+    # Exclude the last input, as it is only necessary for gae
+    network_inputs = network_inputs[:, :-1, :]
+
     ## Distinguish recurrent vs. Feedforward Networks for shape preprocessing
-    N, T, D = obs.shape
+    N, T, D = network_inputs.shape
     if not networks_are_recurrent:
-        obs = obs.reshape(N*T, D)
+        network_inputs = network_inputs.reshape(N*T, D)
         if action_type == "continuous":
             actions = actions.reshape(N*T, actions.shape[-1])
         else:  # discrete
@@ -308,6 +321,7 @@ def PPO_update_networks(
     policy_losses = []
     value_losses = []
     kl_divs = []
+
     #print(F"What PPO thinks:\n num_envs:{N}\n horizon: {T}\n obs_dim: {D}")
     for epoch in range(num_epochs):
         indices = torch.randperm(num_samples)
@@ -319,7 +333,7 @@ def PPO_update_networks(
             #     print(F"actions_batch.shape: {actions.shape}")
             #     print(F"old_log_probs_batch: {old_log_probs.shape}")
             #     print(F"advantages_batch: {advantages.shape}")
-            obs_batch = obs[idx]
+            net_inputs_batch = network_inputs[idx]
             actions_batch = actions[idx]
             old_log_probs_batch = old_log_probs[idx]
             returns_batch = returns[idx]
@@ -330,30 +344,35 @@ def PPO_update_networks(
             if (advantages_batch.ndim == 3):
                 advantages_batch = advantages_batch.squeeze(-1)
             
-            
             if networks_are_recurrent:
                 batch_size = len(idx)
-                policy.reset_hidden_state(batch_size=batch_size, device=obs.device)
-                value_network.reset_hidden_state(batch_size=batch_size, device=obs.device)
+                policy.reset_hidden_state(batch_size=batch_size, device=network_inputs.device)
+                value_network.reset_hidden_state(batch_size=batch_size, device=network_inputs.device)
+
             # -- For the policy --
-            new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(obs_batch, actions_batch)
+                
+            new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(net_inputs_batch, actions_batch)
             # print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
             # print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
             assert new_log_probs_batch.shape == old_log_probs_batch.shape, f"Shape mismatch: value_preds {new_log_probs_batch.shape}, returns_batch {old_log_probs_batch.shape}"
+
             ratios = torch.exp(new_log_probs_batch - old_log_probs_batch)
             unclippeds = ratios * advantages_batch
             clippeds = torch.clamp(ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * advantages_batch
             pure_objectives = torch.min(unclippeds, clippeds)
+
             # entropy loss term for exploration
             entropy_loss = entropies_batch.mean()
+
             # compute loss ('-' because we maximize)
             policy_loss = -pure_objectives.mean() - (entropy_coeff * entropy_loss)
             policy_optimizer.zero_grad()
             policy_loss.backward()
             torch.nn.utils.clip_grad_norm_(policy.parameters(), max_norm=gradient_max_norm)
             policy_optimizer.step()
+
             # -- For the value_network --
-            value_preds = value_network(obs_batch)
+            value_preds = value_network(net_inputs_batch)
             if value_preds.shape[0] == 1: # (1,T,?) -> (T,?) (happens for single env)
                 value_preds = value_preds.squeeze(0)
             if value_preds.shape[-1] == 1: # 
@@ -362,11 +381,7 @@ def PPO_update_networks(
                 returns_batch = returns_batch.squeeze(-1)  # shape -> (N, T)
             if returns_batch.ndim == 2 and returns_batch.shape[0] == 1:
                returns_batch = returns_batch.squeeze(0)  # shape -> (T)
-            #if (current_index == 0 and epoch == 0):
-            # print(F"shape of value_preds: {value_preds.shape}")
-            # print(F"shape of returns_batch: {returns_batch.shape}")
-            # print(f"value_preds requires grad? {value_preds.requires_grad}")
-            # print(f"returns_batch requires grad? {returns_batch.requires_grad}")
+
             assert value_preds.shape == returns_batch.shape, f"Shape mismatch: value_preds {value_preds.shape}, returns_batch {returns_batch.shape}"
 
             value_loss = value_loss_function(value_preds, returns_batch)

@@ -158,7 +158,6 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
             dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
-            #entropies = dist.entropy().sum(dim=-1)
             # Change on 19.1.2026: commented next line
             #actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
 
@@ -167,13 +166,9 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
             dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions)
-            #entropies = dist.entropy()
-
             
         actions = actions.detach().cpu().numpy()
         log_probs = log_probs.detach()
-        #entropies = entropies.detach()
-
 
         # Remove batch dimension if single state
         if single_state:
@@ -182,9 +177,8 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
             else:
                 actions = actions[0]
             log_probs = log_probs[0]
-            #entropies = entropies[0]
 
-        return actions, log_probs#, entropies
+        return actions, log_probs
     
     def get_log_prob_and_entropy(self, obs, action):
 
@@ -360,20 +354,19 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
-            #entropies = dist.entropy(),sum(dim=-1)
-            actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
 
         else:  # discrete
             dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions)
-            #entropies = dist.entropy()
 
         # Forward returns (N, T, D) but action must be (N, D) for env input
         actions = actions.squeeze(1)
         actions = actions.detach().cpu().numpy()
+
+        # Forward returns (N, 1) but action must be (N) for later computations
+        log_probs = log_probs.squeeze(1)
         log_probs = log_probs.detach()
-        #entropies = entropies.detach()
 
         # Remove batch dimension if single state
         if single_state:
@@ -382,9 +375,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             else:
                 actions = actions[0]
             log_probs = log_probs[0]
-            #entropies = entropies[0]
 
-        return actions, log_probs#, entropies
+        return actions, log_probs
     
     def get_log_prob_and_entropy(self, obs, action):
         device = next(self.parameters()).device
@@ -406,12 +398,14 @@ class GRUPolicyNetwork(BasePolicyNetwork):
 
         dist = self.forward(obs)
         entropy = dist.entropy()
+        log_prob = dist.log_prob(action)
+        log_prob = log_prob.squeeze(1)
         if self.action_type == "continuous":
-            log_prob = dist.log_prob(action).sum(dim=-1)
+            log_prob = log_prob.sum(dim=-1)
             entropy = entropy.sum(dim=-1)
 
-        else:
-            log_prob = dist.log_prob(action)
+        #else:
+        #    log_prob = dist.log_prob(action)
 
         return log_prob, entropy
 
