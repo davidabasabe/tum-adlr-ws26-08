@@ -340,6 +340,9 @@ def PPO_update_networks(
 
         # what do we do for shapes (N, T, D)?
         for current_index in range(0, num_samples, mini_batch_size):
+            if networks_are_recurrent and current_index == 0 and epoch == 0:
+                h_norm = policy.hidden_state.norm().item()
+                print(f"Policy hidden state norm: {h_norm:.4f}")
             idx = indices[current_index:min(current_index + mini_batch_size, num_samples)]
             # if (current_index == 0 and epoch == 0):
             #     print(F"returns has type: {type(returns)}")
