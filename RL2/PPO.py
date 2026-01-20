@@ -194,8 +194,8 @@ def run_policy_in_env(
             prev_rewards = rewards
             prev_dones = terminated | truncated
 
-    num_terminated = sum([any(t) for t in trajectories["terminated"]])
-    print(f"Trajectories that terminated naturally: {num_terminated}/{N}")
+    num_terminated = sum([np.any(t) for t in trajectories["terminated"]])
+    print(f"Trajectories that terminated naturally: {num_terminated}/{batch_size}")
 
     # Logging observation metrics 
     overall_rewards = np.stack(trajectories["reward"])
@@ -301,7 +301,8 @@ def PPO_update_networks(
         gradient_max_norm: float
         ):
     
-    advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+    # Normalise per environment
+    advantages = (advantages - advantages.mean(dim=1, keepdim=True)) / (advantages.std(dim=1, unbiased=False, keepdim=True) + 1e-8) 
     
     value_loss_function = nn.MSELoss() 
 
@@ -356,6 +357,8 @@ def PPO_update_networks(
             old_log_probs_batch = old_log_probs[idx]
             returns_batch = returns[idx]
             advantages_batch = advantages[idx]
+
+            #advantages_batch = (advantages_batch - advantages_batch.mean()) / (advantages_batch.std() + 1e-8)
 
             if (old_log_probs_batch.ndim == 3):
                 old_log_probs_batch = old_log_probs_batch.squeeze(-1)

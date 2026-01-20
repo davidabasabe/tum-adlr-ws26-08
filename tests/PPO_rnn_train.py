@@ -19,6 +19,10 @@ from pathlib import Path
 # Device
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+#######################################
+##           ENV CREATION            ##
+#######################################
+
 # Training with continuous action space
 n_envs = 100
 envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3", continuous=True) for _ in range(n_envs)])
@@ -36,9 +40,42 @@ if isinstance(act_space, gym.spaces.Discrete):
 else: 
     out_features = act_space.shape[0]
 
+#######################################
+##     HYPERPARAMETER DEFINITION     ##
+#######################################
+
 # GRU hyperparameters
 hidden_size = 256
 num_layers = 2
+
+# Hyperparameters
+gamma = 0.99
+gae_lambda = 0.95
+horizon = 1000
+iterations = 75
+clip_epsilon = 0.2
+entropy_coeff = 0.02
+gradient_max_norm = 0.5
+
+# Optimizer arguments
+policy_optimizer_args = {
+    "lr": 3e-4,
+    "weight_decay": 0.0,
+    "betas": (0.9, 0.999)
+}
+
+value_optimizer_args = {
+    "lr": 3e-4,
+    "weight_decay": 0.0,
+    "betas": (0.9, 0.999)
+}
+
+num_epochs = 3
+mini_batch_size = 10
+
+#######################################
+##         NETWORK CREATION          ##
+#######################################
 
 # Create GRU module for policy
 policy_gru = nn.GRU(
@@ -67,30 +104,10 @@ value_gru = nn.GRU(
 value_network = GRUValueNetwork(gru_net=value_gru)
 print("GRU Value Network init worked")
 
-# Hyperparameters
-gamma = 0.99
-gae_lambda = 0.95
-horizon = 1000
-iterations = 75
-clip_epsilon = 0.2
-entropy_coeff = 0.02
-gradient_max_norm = 0.5
 
-# Optimizer arguments
-policy_optimizer_args = {
-    "lr": 3e-4,
-    "weight_decay": 0.0,
-    "betas": (0.9, 0.999)
-}
-
-value_optimizer_args = {
-    "lr": 3e-4,
-    "weight_decay": 0.0,
-    "betas": (0.9, 0.999)
-}
-
-num_epochs = 3
-mini_batch_size = 10
+#######################################
+##         W&B CONFIGURATION         ##
+#######################################
 
 # W&B Configuration
 use_wandb = True
@@ -129,6 +146,10 @@ if use_wandb:
         notes="Recurrent PPO training on continuous LunarLander with GRU networks"
     )
 
+#######################################
+#  NETWORK INPUT CREATOR DEFINITION   #
+#######################################
+
 # Network input creator for recurrent networks (standard recurrent PPO)
 def simple_network_input_creator(obs, prev_actions, prev_rewards, prev_dones, 
                                   action_type, num_actions, device=None):
@@ -143,7 +164,10 @@ print("Initial policy params sample:")
 for name, param in list(policy_network.named_parameters())[:2]:
     print(f"{name}: {param.data.flatten()[:5]}")
 
-# Training loop
+#######################################
+##          TRAINING LOOP            ##
+#######################################
+
 try:
     PPO_training_loop(
         env=envs,
@@ -188,6 +212,10 @@ finally:
 print("\nFinal policy params sample:")
 for name, param in list(policy_network.named_parameters())[:2]:
     print(f"{name}: {param.data.flatten()[:5]}")
+
+#######################################
+##          EVALUATION LOOP          ##
+#######################################
 
 # Evaluation
 print("\n=== Starting Evaluation ===")
