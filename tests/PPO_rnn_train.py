@@ -90,7 +90,7 @@ value_optimizer_args = {
 }
 
 num_epochs = 3
-mini_batch_size = 1024
+mini_batch_size = 10
 
 # W&B Configuration
 use_wandb = True

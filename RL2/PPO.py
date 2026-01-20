@@ -93,8 +93,8 @@ def PPO_training_loop(
             test_log_prob, _ = policy.get_log_prob_and_entropy(first_network_input, first_actions)
             old_squeezed = old_log_probs[:, 0].squeeze(-1)  # Shape: [N]
             
-            print(f"Old log_probs (first timestep): {old_squeezed}")
-            print(f"Recomputed log_probs: {test_log_prob}")
+            #print(f"Old log_probs (first timestep): {old_squeezed}")
+            #print(f"Recomputed log_probs: {test_log_prob}")
             print(f"Difference: {(old_squeezed - test_log_prob).abs().mean():.6f}")
         training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, network_inputs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
             action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm)
@@ -126,7 +126,6 @@ def run_policy_in_env(
         
         }    
     is_vectorized = isinstance(env.unwrapped, gym.vector.VectorEnv) if hasattr(env, 'unwrapped') else False
-    print(F"Algo thinks that env is vectorized: {is_vectorized}")
     
     # --- Initialize dummy (all zero) previous rewards/actions/etc in case the network input creator needs it (as in RL2) ---
     #print(F"start_obs.shape: {start_obs.shape}")
@@ -194,7 +193,9 @@ def run_policy_in_env(
             prev_actions = actions
             prev_rewards = rewards
             prev_dones = terminated | truncated
-    
+
+    num_terminated = sum([any(t) for t in trajectories["terminated"]])
+    print(f"Trajectories that terminated naturally: {num_terminated}/{N}")
 
     # Logging observation metrics 
     overall_rewards = np.stack(trajectories["reward"])
@@ -204,18 +205,18 @@ def run_policy_in_env(
             overall_rewards = overall_rewards[:, None]
 
     # Calculate per-environment episode returns
-    episode_returns = overall_rewards.sum(axis=0)  # Shape: (n_envs,)
+    episode_rewards = overall_rewards.sum(axis=0)  # Shape: (n_envs,)
 
-    mean_return = episode_returns.mean()
-    max_return = episode_returns.max()
-    min_return = episode_returns.min()
-    std_return = episode_returns.std()
+    mean_reward = episode_rewards.mean()
+    max_reward = episode_rewards.max()
+    min_reward = episode_rewards.min()
+    std_reward = episode_rewards.std()
 
     observation_metrics = {
-        "Mean Return": mean_return,
-        "Max Return": max_return,
-        "Min Return": min_return,
-        "Std Return": std_return
+        "Mean Rewards": mean_reward,
+        "Max Rewards": max_reward,
+        "Min Rewards": min_reward,
+        "Std Rewards": std_reward
     }
     
     return trajectories, observation_metrics
