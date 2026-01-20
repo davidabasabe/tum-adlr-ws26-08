@@ -138,6 +138,11 @@ class GRUValueNetwork(BaseValueNetwork):
     def reset_hidden_state(self, batch_size, device=None):
         self.hidden_state = self.init_hidden_state(batch_size=batch_size, device=device)
 
+    def detach_hidden_state(self):
+        """Detach hidden state from computation graph for truncated BPTT"""
+        if self.hidden_state is not None:
+            self.hidden_state = self.hidden_state.detach()
+
 
         
     

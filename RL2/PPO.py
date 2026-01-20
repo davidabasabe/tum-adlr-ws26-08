@@ -324,7 +324,10 @@ def PPO_update_networks(
 
     #print(F"What PPO thinks:\n num_envs:{N}\n horizon: {T}\n obs_dim: {D}")
     for epoch in range(num_epochs):
+        # everything is shape (N * T, D)
         indices = torch.randperm(num_samples)
+
+        # what do we do for shapes (N, T, D)?
         for current_index in range(0, num_samples, mini_batch_size):
             idx = indices[current_index:min(current_index + mini_batch_size, num_samples)]
             # if (current_index == 0 and epoch == 0):
@@ -350,11 +353,18 @@ def PPO_update_networks(
                 value_network.reset_hidden_state(batch_size=batch_size, device=network_inputs.device)
 
             # -- For the policy --
-                
+            assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {new_log_probs_batch.ndim} actions batch {actions_batch.ndim}"
+            net_inputs_shape = net_inputs_batch.shape
+            actions_shape = actions_batch.shape
+
+            # Last dimension is always different, we only want to check that all dims before the last one are the same
+            for shape_idx in range(actions.ndim - 1):
+                assert net_inputs_shape[shape_idx] == actions_shape[shape_idx], f"Dimension size mismatch in dimension {shape_idx}: net_inputs {net_inputs_shape[shape_idx]}, actions {actions_shape[shape_idx]}"
+
             new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(net_inputs_batch, actions_batch)
             # print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
             # print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
-            assert new_log_probs_batch.shape == old_log_probs_batch.shape, f"Shape mismatch: value_preds {new_log_probs_batch.shape}, returns_batch {old_log_probs_batch.shape}"
+            assert new_log_probs_batch.shape == old_log_probs_batch.shape, f"Shape mismatch: new_logs {new_log_probs_batch.shape}, old_logs {old_log_probs_batch.shape}"
 
             ratios = torch.exp(new_log_probs_batch - old_log_probs_batch)
             unclippeds = ratios * advantages_batch
