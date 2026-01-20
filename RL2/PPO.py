@@ -194,7 +194,11 @@ def run_policy_in_env(
             prev_rewards = rewards
             prev_dones = terminated | truncated
 
-    num_terminated = sum([np.any(t) for t in trajectories["terminated"]])
+    terminated_arr = np.stack(trajectories["terminated"])  # [T, N] or [T, N, 1]
+    if terminated_arr.ndim == 3:
+        terminated_arr = terminated_arr.squeeze(-1)  # [T, N, 1] -> [T, N]
+
+    num_terminated = terminated_arr.any(axis=0).sum()  # any along time, sum across envs
     print(f"Trajectories that terminated naturally: {num_terminated}/{batch_size}")
 
     # Logging observation metrics 
@@ -259,6 +263,7 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
         #elif next_values.ndim == 3:# Assumption: (N, T, 1)
         #    next_values = next_values.squeeze(-1) # -> (N, T) -> Values are always scalar
         next_values = next_values * (1.0 - terminateds.squeeze(-1).float())
+
     print(f"Values - min: {values.min():.2f}, max: {values.max():.2f}, mean: {values.mean():.2f}")
     print(f"Next values - min: {next_values.min():.2f}, max: {next_values.max():.2f}")
     print(f"Rewards - min: {rewards.min():.2f}, max: {rewards.max():.2f}, mean: {rewards.mean():.2f}")
@@ -301,8 +306,11 @@ def PPO_update_networks(
         gradient_max_norm: float
         ):
     
+    # Normalise globally
+    advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8) 
+
     # Normalise per environment
-    advantages = (advantages - advantages.mean(dim=1, keepdim=True)) / (advantages.std(dim=1, unbiased=False, keepdim=True) + 1e-8) 
+    #advantages = (advantages - advantages.mean(dim=1, keepdim=True)) / (advantages.std(dim=1, unbiased=False, keepdim=True) + 1e-8) 
     
     value_loss_function = nn.MSELoss() 
 

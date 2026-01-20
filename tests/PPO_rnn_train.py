@@ -50,7 +50,7 @@ num_layers = 2
 
 # Hyperparameters
 gamma = 0.99
-gae_lambda = 0.95
+gae_lambda = 0.98
 horizon = 1000
 iterations = 75
 clip_epsilon = 0.2
