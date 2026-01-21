@@ -127,7 +127,7 @@ task_specs = [
         env_ctor=lunar_ctor,
         kwargs=dict(
             continuous=True,
-            gravity=-15.0,
+            gravity=-12.0,
             enable_wind=True,
             wind_power=4.0,
             turbulence_power=3.0,
@@ -145,15 +145,15 @@ envs = task_factory.sample()
 obs_space = envs.single_observation_space
 act_space = envs.single_action_space
 
-if isinstance(obs_space, gym.spaces.Discrete):
-    in_features = obs_space.n
-else:
-    in_features = obs_space.shape[0]
-
 if isinstance(act_space, gym.spaces.Discrete):  
     out_features = act_space.n
 else: 
     out_features = act_space.shape[0]
+
+if isinstance(obs_space, gym.spaces.Discrete):
+    in_features = obs_space.n + out_features + 2
+else:
+    in_features = obs_space.shape[0] + out_features + 2
 
 #######################################
 ##         NETWORK CREATION          ##
@@ -292,7 +292,7 @@ else:
         "LunarLander-v3",
         render_mode="human",
         continuous=True,
-        gravity=-17.0,          # unseen gravity
+        gravity=-2.0,          # unseen gravity
         enable_wind=True,
         wind_power=6.0,        # stronger wind
         turbulence_power=10.0,  # stronger turbulence
@@ -346,7 +346,7 @@ for episode in range(eval_episodes):
         # Construct network input for next iteration
         network_input = RL2_policy_input_creator(next_obs, action, reward, done, action_type, num_actions, device=device)
         
-        
+
         #if not done:
         #    obs = next_obs
         
