@@ -214,7 +214,7 @@ def run_policy_in_env(
     print(f"Trajectories that terminated naturally: {num_terminated}/{batch_size}")
 
     # --- Logging observation metrics using per-episode returns ---
-    if len(rewards) > 0:
+    if len(overall_rewards) > 0:
         rewards_array = np.array(overall_rewards)
         mean_reward = rewards_array.mean()
         max_reward = rewards_array.max()
