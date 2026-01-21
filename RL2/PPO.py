@@ -386,8 +386,8 @@ def PPO_update_networks(
             
             net_inputs_shape = net_inputs_batch.shape
             actions_shape = actions_batch.shape
-            print(F"actions shape = {actions_shape}")
-            print(F"net_inputs_shape = {net_inputs_shape}")
+            #print(F"actions shape = {actions_shape}")
+            #print(F"net_inputs_shape = {net_inputs_shape}")
 
             # Last dimension is always different, we only want to check that all dims before the last one are the same
             for shape_idx in range(actions.ndim - 1):

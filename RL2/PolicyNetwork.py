@@ -435,6 +435,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             single_env = True
         if observation.ndim == 2: # (N, D)
             observation = observation.unsqueeze(1) # (N, 1, D)
+            if observation.shape[0] == 1:
+                single_env = True
         elif observation.ndim == 3 and observation.shape[1] > 1:
             raise ValueError("Sampling an action should have time dimension 1")
     

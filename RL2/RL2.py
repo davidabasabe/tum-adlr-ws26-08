@@ -35,6 +35,22 @@ def RL2_training_loop(
         # "inner Policy is optimized by standard off the shelf algo" (i.e. PPO)
         # "variance reduction of policy gradient with: baseline (RNN with GRU building blocks) and GAE (lambda-averaged-bellman operator)"
 ):
+    
+    policy=policy.to(device)
+    value_network=value_network.to(device)
+    policy_optimizer, value_optimizer = build_optimizers(policy=policy, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
+    
+    # Global step counter for continuous episode tracking
+    global_episode = 0
+    
+    # Configure WandB to use separate step counters for different metric types
+    if use_wandb:
+        wandb.define_metric("episode/global_episode")
+        wandb.define_metric("episode/*", step_metric="episode/global_episode")
+        wandb.define_metric("trial/trial_number")
+        wandb.define_metric("trial/*", step_metric="trial/trial_number")
+        wandb.define_metric("training/*", step_metric="trial/trial_number")
+    
     print(F"total_trials: {trials}")
     print(F"episodes per trial: {episodes_per_trial}")
     for trial in range(trials):
@@ -58,10 +74,13 @@ def RL2_training_loop(
         tr_network_inputs = []
         tr_episode_metrics = []
         prev_network_input = None
+
         for episode in range(episodes_per_trial):
+                
                 obs, info = current_env.reset()
                 episode_trajectory, ep_obs_metrics = run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator, prev_network_input=prev_network_input)
                 ep_obs, ep_actions, ep_rewards, ep_next_obs, ep_terminateds, ep_truncateds, ep_infos, ep_old_log_probs, ep_network_inputs = extract_and_make_tensor(episode_trajectory,device, action_type)
+                
                 tr_obs.append(ep_obs)
                 tr_actions.append(ep_actions)
                 tr_rewards.append(ep_rewards)
@@ -74,11 +93,23 @@ def RL2_training_loop(
                 tr_episode_metrics.append(ep_obs_metrics)
                 prev_network_input = ep_network_inputs[:, -1, :]
 
+                print(f"\nTrial {trial + 1}/{trials}, Episode {episode + 1}/{episodes_per_trial}")
                 for key, value in ep_obs_metrics.items():
-                    print(f"Trial {trial}, Episode {episode}\n{key}: {value}")
+                    print(f"{key}: {value}")
+                print("\n")
 
                 if use_wandb:
-                    wandb.log(ep_obs_metrics)
+                    # Log per-episode metrics with "episode/" prefix for continuous tracking
+                    episode_log = {
+                        "episode/global_episode": global_episode,
+                        "episode/trial_number": trial,
+                        "episode/episode_in_trial": episode,
+                    }
+                    episode_log.update({
+                        f"episode/{key}": value for key, value in ep_obs_metrics.items()
+                    })
+                    wandb.log(episode_log)
+                    global_episode += 1
                 
                 # The objective under this formulation is to maximize the expected total discounted reward accumulated during a trial rather than a single episode
 
@@ -98,38 +129,55 @@ def RL2_training_loop(
             "Trial Std Reward":  np.std(tr_mean_rewards),
         }
 
-        tr_obs = torch.cat(tr_obs, dim=1)
-        tr_actions = torch.cat(tr_actions, dim=1)
-        tr_rewards = torch.cat(tr_rewards, dim=1)
-        tr_next_obs = torch.cat(tr_next_obs, dim=1)
-        tr_terminateds = torch.cat(tr_terminateds, dim=1)
-        tr_truncateds = torch.cat(tr_truncateds, dim=1)
+        tr_obs = torch.cat(tr_obs, dim=1).to(device)
+        tr_actions = torch.cat(tr_actions, dim=1).to(device)
+        tr_rewards = torch.cat(tr_rewards, dim=1).to(device)
+        tr_next_obs = torch.cat(tr_next_obs, dim=1).to(device)
+        tr_terminateds = torch.cat(tr_terminateds, dim=1).to(device)
+        tr_truncateds = torch.cat(tr_truncateds, dim=1).to(device)
         tr_infos = [info for ep_infos in tr_infos for info in ep_infos]
-        tr_old_log_probs = torch.cat(tr_old_log_probs, dim=1)
-        tr_network_inputs = torch.cat(tr_network_inputs, dim=1)
+        tr_old_log_probs = torch.cat(tr_old_log_probs, dim=1).to(device)
+        tr_network_inputs = torch.cat(tr_network_inputs, dim=1).to(device)
         assert tr_obs.ndim == 3, tr_obs.shape
         N, T, D = tr_obs.shape
         expected_T = horizon * episodes_per_trial
         assert T == expected_T, f"T={T}, expected {expected_T}"
         print(F"| extracting trial trajectory into trial_xyz's worked")
+
         tr_advantages, tr_returns = compute_advantages_and_returns(
-            value_network,tr_rewards,tr_terminateds, tr_truncateds, gamma, gae_lambda,tr_network_inputs, device)
+            value_network,tr_rewards,tr_terminateds, tr_truncateds, gamma, gae_lambda, tr_network_inputs, device)
         print("| computing advantages and returns worked")
-        policy_optimizer, value_optimizer = build_optimizers(policy, value_network, 
-                     policy_optimizer_args, value_optimizer_args)
+        
         training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, tr_network_inputs, tr_actions, tr_old_log_probs, tr_advantages,
                             tr_returns, True, action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm)
         
         overall_metrics = trial_metrics | training_metrics
 
+        print(f"\nTrial {trial + 1} final metrics")
         for key, value in overall_metrics.items():
-            print(f"Trial {trial} final metrics\n{key}: {value}")
+            print(f"{key}: {value}")
+        print("\n")
 
         if use_wandb:
-            wandb.log(overall_metrics) 
+            # Log per-trial metrics with "trial/" prefix
+            trial_log = {
+                "trial/trial_number": trial,
+            }
+            trial_log.update({
+                f"trial/{key}": value for key, value in trial_metrics.items()
+            })
+            
+            # Log training metrics with "training/" prefix
+            training_log = {
+                f"training/{key}": value for key, value in training_metrics.items()
+            }
+            
+            # Combine and log
+            combined_log = {**trial_log, **training_log}
+            wandb.log(combined_log)
 
 
-def RL2_policy_input_creator(next_obs, prev_action, prev_reward, prev_done, action_type, num_actions, device=None):
+def RL2_policy_input_creator(next_obs, prev_action, prev_reward, prev_done, action_type, num_actions, device="cpu"):
     """
     Prepare input for a batch-first recurrent RL² policy (GRU).
     
@@ -197,11 +245,12 @@ def RL2_policy_input_creator(next_obs, prev_action, prev_reward, prev_done, acti
             action_t = action_t.unsqueeze(1)  # [N, T=1, act_dim]
 
     # Concatenate along last dimension
-    print(obs_t.shape, action_t.shape, reward_t.shape, done_t.shape)
+    #print(obs_t.shape, action_t.shape, reward_t.shape, done_t.shape)
     network_input = torch.cat([obs_t, action_t, reward_t, done_t], dim=-1)  # [N, T, total_dim]
     # T is always 1 and this breaks later stuff
     network_input = network_input.squeeze(1)
-    print(F"network_input shape = {network_input.shape}")
+    network_input = network_input.to(device)
+    #print(F"network_input shape = {network_input.shape}")
     return network_input
 
 

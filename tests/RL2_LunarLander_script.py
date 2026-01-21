@@ -36,12 +36,12 @@ num_layers = 2
 # Hyperparameters
 gamma = 0.995 # Consider gamma impacts advantages in the long run
 gae_lambda = 0.99 # Consider lambda impacts advantages in the long run
-horizon = 1000 # Consider horizon length impacts advantages in the long run
+horizon = 500 # Consider horizon length impacts advantages in the long run
 iterations = 75
 clip_epsilon = 0.2
 entropy_coeff = 0.02
 gradient_max_norm = 0.5
-trials = 20
+trials = 40
 episodes_per_trial = 5
 
 # Optimizer arguments
@@ -63,7 +63,7 @@ mini_batch_size = 10
 n_envs = 100
 
 # Evaluation Params
-eval_episodes = 5
+eval_episodes = 8
 evaluate_inside_distribution = True
 
 ####################################################
@@ -106,7 +106,7 @@ task_specs = [
             gravity=-10.0,
             enable_wind=True,
             wind_power=2.0,
-            turbulence_power=5.0,
+            turbulence_power=1.8,
         ),
         weight=1.0,
     ),
@@ -127,10 +127,10 @@ task_specs = [
         env_ctor=lunar_ctor,
         kwargs=dict(
             continuous=True,
-            gravity=-12.0,
+            gravity=-11.9,
             enable_wind=True,
             wind_power=4.0,
-            turbulence_power=3.0,
+            turbulence_power=2.0,
         ),
         weight=0.5,
     ),
@@ -242,7 +242,7 @@ try:
     RL2_training_loop(
         policy_network, value_network, task_factory, trials, episodes_per_trial, horizon, gamma,
         gae_lambda, num_epochs, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm, policy_optimizer_args,
-        value_optimizer_args, device
+        value_optimizer_args, device, use_wandb=use_wandb
     )
             
 except KeyboardInterrupt:
@@ -251,16 +251,16 @@ finally:
     if use_wandb:
         wandb.finish()
     timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
-    directory = Path(f"models/gru_{timestamp}")
+    directory = Path(f"models/rl2_{timestamp}")
     directory.mkdir(parents=True, exist_ok=True)
     policy_name = 'policy.pth'
     value_net_name = 'value_function.pth'
-    model_name = 'recurrent_ppo_gru'
+    model_name = 'rl2'
     if model_name:
         policy_name = model_name + '_policy.pth'
         value_net_name = model_name + '_value_function.pth'
-    torch.save(policy_network.state_dict(), f"models/gru_{timestamp}/{policy_name}")
-    torch.save(value_network.state_dict(), f"models/gru_{timestamp}/{value_net_name}")
+    torch.save(policy_network.state_dict(), f"models/rl2_{timestamp}/{policy_name}")
+    torch.save(value_network.state_dict(), f"models/rl2_{timestamp}/{value_net_name}")
     print("Training completed")
 
 # After training  
@@ -275,89 +275,138 @@ for name, param in list(policy_network.named_parameters())[:2]:
 # Evaluation
 print("\n=== Starting Evaluation ===")
 policy_network.eval()
-if evaluate_inside_distribution:
-    # match training task distribution (pick a representative setting)
-    render_env = gym.make(
-        "LunarLander-v3",
-        render_mode="human",
-        continuous=True,
-        gravity=-8.0,
-        enable_wind=True,
-        wind_power=2.0,
-        turbulence_power=1.0,
-    )
-else:
-    # out-of-distribution task
-    render_env = gym.make(
-        "LunarLander-v3",
-        render_mode="human",
-        continuous=True,
-        gravity=-2.0,          # unseen gravity
-        enable_wind=True,
-        wind_power=6.0,        # stronger wind
-        turbulence_power=10.0,  # stronger turbulence
-    )
 
-act_space = render_env.single_action_space
-num_actions = determine_action_number(render_env)
-action_type = determine_action_type(render_env)
+# Number of trials and episodes per trial for evaluation
+eval_trials = 3
+eval_episodes_per_trial = 5
 
-episode_rewards = []
+all_trial_rewards = []
 
-# ✅ Reset hidden state at the start of a trial, keep it throughout episodes
-policy_network.reset_hidden_state(batch_size=1, device=device)
-prev_network_input = None
-
-for episode in range(eval_episodes):
-    obs, _ = render_env.reset()
-    episode_reward = 0
-    done = False
-
-    # Convert obs to tensor
-    obs = torch.from_numpy(obs).float().to(device)
+for trial in range(eval_trials):
+    print(f"\n{'='*50}")
+    print(f"EVALUATION TRIAL {trial + 1}/{eval_trials}")
     
-    while not done:
-
-        if (prev_network_input is None):
-            # Previous action
-            if isinstance(render_env.action_space, gym.spaces.Discrete):
-                # One-hot vector of length n for each environment
-                prev_actions = torch.zeros(1, act_space.n)
-            else:  # continuous
-                act_dim = num_actions
-                prev_actions = torch.zeros(1, act_space.shape[0])
-            # Previous reward
-            prev_rewards = torch.zeros(1, 1)
-            # Previous done
-            prev_dones = torch.ones(1, 1)  # episode start signal
-
-            network_input = RL2_policy_input_creator(obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=device)
-        else:
-            network_input = prev_network_input
-        
-        # Get deterministic action
-        with torch.no_grad():
-            action = policy_network.get_deterministic_argmax_action(network_input)
-        
-        next_obs, reward, terminated, truncated, info = render_env.step(action)
-        episode_reward += reward
-        done = terminated | truncated
-
-        # Construct network input for next iteration
-        network_input = RL2_policy_input_creator(next_obs, action, reward, done, action_type, num_actions, device=device)
-        
-
-        #if not done:
-        #    obs = next_obs
-        
-        render_env.render()
+    # Sample a task from the task factory (or create a specific one)
+    if evaluate_inside_distribution:
+        # Sample from training distribution
+        print("Testing on IN-DISTRIBUTION task")
+        render_env = gym.make(
+            "LunarLander-v3",
+            render_mode="human",
+            continuous=True,
+            gravity=-10.0,
+            enable_wind=True,
+            wind_power=2.0,
+            turbulence_power=1.8,
+        )
+    else:
+        # Out-of-distribution task
+        print("Testing on OUT-OF-DISTRIBUTION task")
+        render_env = gym.make(
+            "LunarLander-v3",
+            render_mode="human",
+            continuous=True,
+            gravity=-2.0,          # unseen gravity
+            enable_wind=True,
+            wind_power=6.0,        # stronger wind
+            turbulence_power=10.0,  # stronger turbulence
+        )
     
-    episode_rewards.append(episode_reward)
-    print(f"Episode {episode + 1}/{eval_episodes} - Reward: {episode_reward:.2f}")
+    num_actions = determine_action_number(render_env)
+    action_type = determine_action_type(render_env)
+    
+    # ✅ Reset hidden state at the START of each trial (NOT between episodes)
+    policy_network.reset_hidden_state(batch_size=1, device=device)
+    
+    trial_episode_rewards = []
+    
+    # Initialize previous action/reward/done for first step of first episode
+    if isinstance(render_env.action_space, gym.spaces.Discrete):
+        prev_actions = torch.zeros(1, num_actions).to(device)
+    else:  # continuous
+        prev_actions = torch.zeros(1, num_actions).to(device)
+    prev_rewards = torch.zeros(1, 1).to(device)
+    prev_dones = torch.ones(1, 1).to(device)  # episode start signal
+    
+    for episode in range(eval_episodes_per_trial):
+        obs, _ = render_env.reset()
+        episode_reward = 0
+        done = False
+    
+        # Convert obs to tensor
+        obs = torch.from_numpy(obs).float().to(device)
+        
+        # At episode start (after reset), set prev_dones to 1.0 to signal new episode
+        prev_dones = torch.ones(1, 1).to(device)
+        
+        while not done:
+            # Construct RL² network input (obs + prev_action + prev_reward + prev_done)
+            network_input = RL2_policy_input_creator(
+                obs, prev_actions, prev_rewards, prev_dones, 
+                action_type, num_actions, device=device
+            )
+            
+            # Get deterministic action
+            with torch.no_grad():
+                action = policy_network.get_deterministic_argmax_action(network_input)
+            
+            # Step the environment
+            next_obs, reward, terminated, truncated, info = render_env.step(action)
+            episode_reward += reward
+            done = terminated or truncated
+    
+            # Update obs for next iteration
+            obs = torch.from_numpy(next_obs).float().to(device)
+            
+            # Convert action to tensor for next network input
+            if action_type == "continuous":
+                prev_actions = torch.from_numpy(action).float().unsqueeze(0).to(device)
+            else:
+                prev_actions = torch.zeros(1, num_actions).to(device)
+                prev_actions[0, action] = 1.0
+            
+            prev_rewards = torch.tensor([[reward]], dtype=torch.float32).to(device)
+            prev_dones = torch.tensor([[float(done)]], dtype=torch.float32).to(device)
+            
+            render_env.render()
+        
+        trial_episode_rewards.append(episode_reward)
+        print(f"  Episode {episode + 1}/{eval_episodes_per_trial} - Reward: {episode_reward:.2f}")
+    
+    # Trial statistics
+    trial_mean = np.mean(trial_episode_rewards)
+    trial_std = np.std(trial_episode_rewards)
+    all_trial_rewards.append(trial_episode_rewards)
+    
+    print(f"\nTrial {trial + 1} Summary:")
+    print(f"  Mean Reward: {trial_mean:.2f} ± {trial_std:.2f}")
+    print(f"  Adaptation: First episode = {trial_episode_rewards[0]:.2f}, Last episode = {trial_episode_rewards[-1]:.2f}")
+    
+    render_env.close()
 
-print(f"\n=== Evaluation Results ===")
-print(f"Mean Reward: {np.mean(episode_rewards):.2f} ± {np.std(episode_rewards):.2f}")
-print(f"Min Reward: {np.min(episode_rewards):.2f}")
-print(f"Max Reward: {np.max(episode_rewards):.2f}")
+# Overall evaluation statistics
+print(f"\n{'='*50}")
+print(f"=== OVERALL EVALUATION RESULTS ===")
+print(f"{'='*50}")
 
-render_env.close()
+all_rewards = [r for trial in all_trial_rewards for r in trial]
+trial_means = [np.mean(trial) for trial in all_trial_rewards]
+
+print(f"\nAcross all {eval_trials} trials:")
+print(f"  Overall Mean Reward: {np.mean(all_rewards):.2f} ± {np.std(all_rewards):.2f}")
+print(f"  Overall Min Reward: {np.min(all_rewards):.2f}")
+print(f"  Overall Max Reward: {np.max(all_rewards):.2f}")
+
+print(f"\nPer-trial statistics:")
+print(f"  Mean of trial means: {np.mean(trial_means):.2f} ± {np.std(trial_means):.2f}")
+print(f"  Best trial mean: {np.max(trial_means):.2f}")
+print(f"  Worst trial mean: {np.min(trial_means):.2f}")
+
+# Adaptation analysis
+first_episodes = [trial[0] for trial in all_trial_rewards]
+last_episodes = [trial[-1] for trial in all_trial_rewards]
+
+print(f"\nAdaptation Analysis:")
+print(f"  First episodes mean: {np.mean(first_episodes):.2f} ± {np.std(first_episodes):.2f}")
+print(f"  Last episodes mean: {np.mean(last_episodes):.2f} ± {np.std(last_episodes):.2f}")
+print(f"  Average improvement: {np.mean(last_episodes) - np.mean(first_episodes):.2f}")
