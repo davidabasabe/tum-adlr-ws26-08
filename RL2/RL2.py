@@ -123,7 +123,7 @@ def RL2_training_loop(
         overall_metrics = trial_metrics | training_metrics
 
         for key, value in overall_metrics.items():
-            print(f"{key}: {value}")
+            print(f"Trial {trial} final metrics\n{key}: {value}")
 
         if use_wandb:
             wandb.log(overall_metrics) 
