@@ -4,6 +4,7 @@ from RL2.TaskFactory import TaskFactory
 from RL2.RecurrentPolicyNetwork import RecurrentPolicyNetwork
 from RL2.RecurrentValueNetwork import RecurrentValueNetwork
 from gymnasium.vector import VectorEnv
+import wandb
 from RL2.PPO import run_policy_in_env, compute_advantages_and_returns, PPO_update_networks
 from RL2.utils import process_trial_trajectory, determine_action_type, build_optimizers, extract_and_make_tensor
 
@@ -26,8 +27,7 @@ def RL2_training_loop(
         policy_optimizer_args={},
         value_optimizer_args={},
         device =torch.device("cuda" if torch.cuda.is_available() else "cpu"),
-        # mode: str = "deploy",
-        #use_wandb: bool = False,
+        use_wandb: bool = False,
         #wandb_config: dict = None,
         # save_best: bool = True
         
@@ -56,10 +56,11 @@ def RL2_training_loop(
         tr_infos = []
         tr_old_log_probs = []
         tr_network_inputs = []
+        tr_episode_metrics = []
         prev_network_input = None
         for episode in range(episodes_per_trial):
                 obs, info = current_env.reset()
-                episode_trajectory, ep_obs_metrics  =  run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator, prev_network_input=prev_network_input)
+                episode_trajectory, ep_obs_metrics = run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator, prev_network_input=prev_network_input)
                 ep_obs, ep_actions, ep_rewards, ep_next_obs, ep_terminateds, ep_truncateds, ep_infos, ep_old_log_probs, ep_network_inputs = extract_and_make_tensor(episode_trajectory,device, action_type)
                 tr_obs.append(ep_obs)
                 tr_actions.append(ep_actions)
@@ -70,12 +71,33 @@ def RL2_training_loop(
                 tr_infos.append(ep_infos)
                 tr_old_log_probs.append(ep_old_log_probs)
                 tr_network_inputs.append(ep_network_inputs)
+                tr_episode_metrics.append(ep_obs_metrics)
                 prev_network_input = ep_network_inputs[:, -1, :]
-                #tr_trajectory_list.append(episode_trajectory)
+
+                for key, value in ep_obs_metrics.items():
+                    print(f"Trial {trial}, Episode {episode}\n{key}: {value}")
+
+                if use_wandb:
+                    wandb.log(ep_obs_metrics)
+                
                 # The objective under this formulation is to maximize the expected total discounted reward accumulated during a trial rather than a single episode
-        #print(F"dummy: {dummy(3)}")
+
         #tr_obs, tr_actions, tr_rewards, tr_next_obs, tr_terminateds, tr_truncateds, tr_infos, tr_old_log_probs,  tr_network_inputs = process_tr_trajectory(tr_trajectory_list, device, action_type)
         # concatenate over time dimension
+
+        # Metrics per trial
+        tr_mean_rewards = [m["Mean Rewards"] for m in tr_episode_metrics]
+        tr_max_rewards  = [m["Max Rewards"]  for m in tr_episode_metrics]
+
+        # Don't use the minimum of the episodes in a trial, but rather the minimum mean of the entire trial
+        # Standard deviation between episode means is more meaningful as well
+        trial_metrics = {
+            "Trial Mean Reward": np.mean(tr_mean_rewards),
+            "Trial Max Reward":  np.max(tr_max_rewards),
+            "Trial Min Reward":  np.min(tr_mean_rewards),
+            "Trial Std Reward":  np.std(tr_mean_rewards),
+        }
+
         tr_obs = torch.cat(tr_obs, dim=1)
         tr_actions = torch.cat(tr_actions, dim=1)
         tr_rewards = torch.cat(tr_rewards, dim=1)
@@ -95,13 +117,16 @@ def RL2_training_loop(
         print("| computing advantages and returns worked")
         policy_optimizer, value_optimizer = build_optimizers(policy, value_network, 
                      policy_optimizer_args, value_optimizer_args)
-        PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, tr_network_inputs, tr_actions, tr_old_log_probs, tr_advantages,
+        training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, tr_network_inputs, tr_actions, tr_old_log_probs, tr_advantages,
                             tr_returns, True, action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm)
         
+        overall_metrics = trial_metrics | training_metrics
 
+        for key, value in overall_metrics.items():
+            print(f"{key}: {value}")
 
-
-
+        if use_wandb:
+            wandb.log(overall_metrics) 
 
 
 def RL2_policy_input_creator(next_obs, prev_action, prev_reward, prev_done, action_type, num_actions, device=None):

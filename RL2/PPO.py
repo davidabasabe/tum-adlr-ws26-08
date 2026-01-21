@@ -150,7 +150,6 @@ def run_policy_in_env(
         # Previous done
         prev_dones = torch.ones(batch_size, 1)  # episode start signal
         
-
         network_input = network_input_creator(start_obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=None)
         trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
     else:
@@ -159,7 +158,7 @@ def run_policy_in_env(
     #    trajectories["network_inputs"].append(network_input[:, 0, :])  # [N, D]
     #else:
     
-
+    
     # Initialise buffers for running rewards
     overall_rewards = []
     current_rewards = np.zeros(batch_size)
