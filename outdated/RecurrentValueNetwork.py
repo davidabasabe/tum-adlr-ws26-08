@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 import gymnasium as gym
-from RL2.AbstractValueNetwork import AbstractValueNetwork
+from outdated.AbstractValueNetwork import AbstractValueNetwork
 
 class RecurrentValueNetwork(AbstractValueNetwork):
 

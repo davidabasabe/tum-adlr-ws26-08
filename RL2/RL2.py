@@ -1,8 +1,8 @@
 import numpy as np
 import torch
 from RL2.TaskFactory import TaskFactory
-from RL2.RecurrentPolicyNetwork import RecurrentPolicyNetwork
-from RL2.RecurrentValueNetwork import RecurrentValueNetwork
+from RL2.PolicyNetwork import GRUPolicyNetwork
+from RL2.ValueNetwork import GRUValueNetwork
 from gymnasium.vector import VectorEnv
 import wandb
 from RL2.PPO import run_policy_in_env, compute_advantages_and_returns, PPO_update_networks
@@ -13,8 +13,8 @@ from RL2.utils import process_trial_trajectory, determine_action_type, build_opt
 import torch.nn.functional as F
 
 def RL2_training_loop(
-        policy: RecurrentPolicyNetwork, 
-        value_network: RecurrentValueNetwork,
+        policy: GRUPolicyNetwork, 
+        value_network: GRUValueNetwork,
         MDP_sampler: TaskFactory,
         trials: int,
         episodes_per_trial: int,
