@@ -84,11 +84,14 @@ def PPO_training_loop(
         with torch.no_grad():
             # network_inputs has shape [N, T+1, obs_dim] after extract_and_make_tensor
             # Get the network input that was used for the first action
-            policy.reset_hidden_state(batch_size=batch_size, device=device)
+                
             first_network_input = network_inputs[:, 0, :]  # [N, obs_dim]
+            first_actions = actions[:, 0] # [N, action_dim] or [N] for discrete
+
             if networks_are_recurrent:
+                policy.reset_hidden_state(batch_size=batch_size, device=device)
                 first_network_input = first_network_input.unsqueeze(1)
-            first_actions = actions[:, 0].unsqueeze(1)  # [N, action_dim] or [N] for discrete
+                first_actions = first_actions.unsqueeze(1)  
             
             test_log_prob, _ = policy.get_log_prob_and_entropy(first_network_input, first_actions)
             old_squeezed = old_log_probs[:, 0].squeeze(-1)  # Shape: [N]
@@ -387,6 +390,12 @@ def PPO_update_networks(
                 value_network.reset_hidden_state(batch_size=batch_size, device=network_inputs.device)
 
             # -- For the policy --
+
+            new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(net_inputs_batch, actions_batch)
+            # print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
+            # print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
+            assert new_log_probs_batch.shape == old_log_probs_batch.shape, f"Shape mismatch: new_logs {new_log_probs_batch.shape}, old_logs {old_log_probs_batch.shape}"
+
             assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {new_log_probs_batch.ndim} actions batch {actions_batch.ndim}"
             net_inputs_shape = net_inputs_batch.shape
             actions_shape = actions_batch.shape
@@ -394,11 +403,6 @@ def PPO_update_networks(
             # Last dimension is always different, we only want to check that all dims before the last one are the same
             for shape_idx in range(actions.ndim - 1):
                 assert net_inputs_shape[shape_idx] == actions_shape[shape_idx], f"Dimension size mismatch in dimension {shape_idx}: net_inputs {net_inputs_shape[shape_idx]}, actions {actions_shape[shape_idx]}"
-
-            new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(net_inputs_batch, actions_batch)
-            # print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
-            # print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
-            assert new_log_probs_batch.shape == old_log_probs_batch.shape, f"Shape mismatch: new_logs {new_log_probs_batch.shape}, old_logs {old_log_probs_batch.shape}"
 
             ratios = torch.exp(new_log_probs_batch - old_log_probs_batch)
             unclippeds = ratios * advantages_batch

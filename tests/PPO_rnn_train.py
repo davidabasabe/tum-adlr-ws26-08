@@ -245,10 +245,11 @@ for episode in range(eval_episodes):
     while not done:
         # Convert obs to tensor
         obs_tensor = torch.from_numpy(obs).float().to(device)
+        pomdp_inputs = partial_obs_network_input_creator(obs_tensor, None, None, None, None, None)
         
         # Get deterministic action
         with torch.no_grad():
-            action = policy_network.get_deterministic_argmax_action(obs_tensor)
+            action = policy_network.get_deterministic_argmax_action(pomdp_inputs)
         
         next_obs, reward, terminated, truncated, info = render_env.step(action)
         episode_reward += reward

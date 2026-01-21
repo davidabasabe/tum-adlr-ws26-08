@@ -67,10 +67,10 @@ value_network = FeedForwardValueNetwork(hidden_net=value_hidden_network)
 print("Value Network init worked")
 
 # Hyperparameters
-gamma = 0.99
-gae_lambda = 0.95
+gamma = 0.995
+gae_lambda = 0.99
 horizon = 1000
-iterations = 30 #50
+iterations = 75 #50
 clip_epsilon = 0.2
 entropy_coeff = 0.02
 gradient_max_norm = 0.5
@@ -92,11 +92,11 @@ num_epochs = 3
 mini_batch_size = 1024
 
 # W&B Configuration
-use_wandb = False
+use_wandb = True
 if use_wandb:
     wandb.init(
         project="ppo-lunar-lander",
-        name="continuous-ppo-run",
+        name="pomdp_continuous-ppo-run",
         config={
             # Training hyperparameters
             "gamma": gamma,
@@ -128,17 +128,23 @@ if use_wandb:
         notes="PPO training on continuous LunarLander with new network architecture"
     )
 
-# Network input creator for feedforward networks (no recurrence)
+#######################################
+#  NETWORK INPUT CREATOR DEFINITION   #
+#######################################
+
+# Network input creator for recurrent networks (standard recurrent PPO)
 def partial_obs_network_input_creator(obs, prev_actions, prev_rewards, prev_dones, 
                                   action_type, num_actions, device=None):
     """
-    For feedforward networks, we just return the observation as-is.
+    For standard recurrent PPO, we just return the observation.
     To make the lunar lander env a POMDP, we need to remove some observations that the
-    will change the FFs' behaviour when training (velocities are missing)
+    RNNs would have to deduce from limited information, e.g. deduce velocities, linear and angular,
+    from past known positions in time.
     Network input creator passes only positions x & y, angle, and whether lander's legs are touching the ground.
     """
+
     # dim 0: x pos | dim 1: y pos | dim 4: angle | dims 6 & 7: bools for left and right leg touching the ground
-    # Testing how FF Nets react, and how much better/worse they perform with partial observability
+    # RNNs will have to deduce speed and acceleration (linear and angular) importance from partial obs and rewards
     dims_to_be_kept = [0, 1, 4, 6, 7]
     partial_obs = obs[:, dims_to_be_kept]
     return partial_obs
@@ -177,16 +183,16 @@ finally:
     if use_wandb:
         wandb.finish()
     timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
-    directory = Path(f"models/{timestamp}")
+    model_name = 'pomdp_ff_ppo'
+    directory = Path(f"models/{model_name}_{timestamp}")
     directory.mkdir(parents=True, exist_ok=True)
     policy_name = 'policy.pth'
     value_net_name = 'value_function.pth'
-    model_name = 'new_ppo_structure_test'
     if model_name:
         policy_name = model_name + '_policy.pth'
         value_net_name = model_name + '_value_function.pth'
-    torch.save(policy_network.state_dict(), f"models/{timestamp}/{policy_name}")
-    torch.save(value_network.state_dict(), f"models/{timestamp}/{value_net_name}")
+    torch.save(policy_network.state_dict(), f"models/{model_name}_{timestamp}/{policy_name}")
+    torch.save(value_network.state_dict(), f"models/{model_name}_{timestamp}/{value_net_name}")
     print("Training completed")
 # After training  
 print("\nFinal policy params sample:")
@@ -197,7 +203,7 @@ print("\n=== Starting Evaluation ===")
 policy_network.eval()
 render_env = gym.make("LunarLander-v3", render_mode="human", continuous=True)
 
-eval_episodes = 2 #10
+eval_episodes = 10 #10
 episode_rewards = []
 
 for episode in range(eval_episodes):
@@ -208,10 +214,11 @@ for episode in range(eval_episodes):
     while not done:
         # Convert obs to tensor
         obs_tensor = torch.from_numpy(obs).float().to(device)
+        pomdp_inputs = partial_obs_network_input_creator(obs_tensor, None, None, None, None, None)
         
         # Get deterministic action
         with torch.no_grad():
-            action = policy_network.get_deterministic_argmax_action(obs_tensor)
+            action = policy_network.get_deterministic_argmax_action(pomdp_inputs)
         
         next_obs, reward, terminated, truncated, info = render_env.step(action)
         episode_reward += reward

@@ -5,58 +5,129 @@ import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import gymnasium as gym
-from RL2.PPO import PPO
-from RL2.ValueNetwork import ValueNetwork
-from RL2.PolicyNetwork import PolicyNetwork
-from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
+from RL2.ValueNetwork import FeedForwardValueNetwork
+from RL2.PolicyNetwork import FeedForwardPolicyNetwork
 import torch
 import torch.nn as nn
-import wandb
+import numpy as np
 
-optimizer_args = {
-    "epochs": 10,
-    "mini_batch_size": 256,
-    "adam_stepsize": 5e-4
-}
+#######################################
+##         DEVICE & ENV SETUP        ##
+#######################################
 
-# Hyperparameters
-gamma = 0.99
-gae_lambda = 0.95
-horizon = 750
-iterations = 50
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(f"Using device: {device}")
 
+# Create environment
 render_env = gym.make("LunarLander-v3", render_mode="human", continuous=True)
 
-# Initialize PPO with W&B
-ppo_test = PPO(
-    env=render_env, 
-    optimizer_args=optimizer_args,
-    use_wandb=False,
-    wandb_config=None,
+obs_space = render_env.observation_space
+act_space = render_env.action_space
+
+# Get dimensions -> reduced obs dims for POMDP
+if isinstance(obs_space, gym.spaces.Discrete):
+    in_features = obs_space.n - 3
+else:
+    in_features = obs_space.shape[0] - 3
+
+if isinstance(act_space, gym.spaces.Discrete):  
+    out_features = act_space.n
+else: 
+    out_features = act_space.shape[0]
+
+#######################################
+##         NETWORK CREATION          ##
+#######################################
+
+# Hyperparameters (must match training!)
+num_hidden = 256
+
+# Create policy network architecture
+policy_hidden_one = nn.Linear(in_features, num_hidden)
+policy_relu = nn.ReLU()
+policy_hidden_two = nn.Linear(num_hidden, num_hidden)
+policy_relu_two = nn.ReLU()
+policy_hidden_layers = [policy_hidden_one, policy_relu, policy_hidden_two, policy_relu_two]
+policy_hidden_network = nn.Sequential(*policy_hidden_layers)
+
+# Create FeedForward policy network
+policy_network = FeedForwardPolicyNetwork(
+    action_space=act_space,
+    hidden_net=policy_hidden_network,
 )
 
-ppo_test.load_minimal_model("fully_trained_lunar_lander")
-ppo_test.set_mode("deploy")
-obs, _ = render_env.reset()
+print("FeedForward Policy Network initialized")
+
+#######################################
+#  NETWORK INPUT CREATOR DEFINITION   #
+#######################################
+
+def partial_obs_network_input_creator(obs, prev_actions, prev_rewards, prev_dones, 
+                                  action_type, num_actions, device=None):
+    """
+    To make the lunar lander env a POMDP, we need to remove some observations that the
+    networks would have to deduce from limited information, e.g. deduce velocities, linear and angular,
+    from past known positions in time.
+    Network input creator passes only positions x & y, angle, and whether lander's legs are touching the ground.
+    """
+    # dim 0: x pos | dim 1: y pos | dim 4: angle | dims 6 & 7: bools for left and right leg touching the ground
+    # Networks will have to deduce speed and acceleration (linear and angular) importance from partial obs and rewards
+    dims_to_be_kept = [0, 1, 4, 6, 7]
+    partial_obs = obs[dims_to_be_kept]
+    return partial_obs
+
+#######################################
+##          LOAD TRAINED MODEL       ##
+#######################################
+
+# Update this path to your trained model
+model_path = "models/pomdp_ff_ppo_2026-01-21_11-54-04/pomdp_ff_ppo_policy.pth"
+
+# Load the trained weights
+policy_network.load_state_dict(torch.load(model_path, map_location=device))
+policy_network.to(device)
+policy_network.eval()
+
+print(f"Loaded model from: {model_path}")
+
+#######################################
+##          EVALUATION LOOP          ##
+#######################################
+
+print("\n=== Starting Evaluation ===")
 
 eval_episodes = 20
+episode_rewards = []
+
 for episode in range(eval_episodes):
     obs, _ = render_env.reset()
     episode_reward = 0
     done = False
     
     while not done:
-        action = ppo_test.policy.get_deterministic_argmax_action(obs)
+        # Convert obs to tensor
+        obs_tensor = torch.from_numpy(obs).float().to(device)
+        pomdp_inputs = partial_obs_network_input_creator(obs_tensor, None, None, None, None, None)
+        
+        # Get deterministic action
+        with torch.no_grad():
+            action = policy_network.get_deterministic_argmax_action(pomdp_inputs)
+        
         next_obs, reward, terminated, truncated, info = render_env.step(action)
         episode_reward += reward
         done = terminated or truncated
         
-        if done:
-            print(f"Episode {episode + 1}/{eval_episodes} - Reward: {episode_reward:.2f}")
-            obs, _ = render_env.reset()
-        else:
+        if not done:
             obs = next_obs
         
         render_env.render()
+    
+    episode_rewards.append(episode_reward)
+    print(f"Episode {episode + 1}/{eval_episodes} - Reward: {episode_reward:.2f}")
+
+print(f"\n=== Evaluation Results ===")
+print(f"Mean Reward: {np.mean(episode_rewards):.2f} ± {np.std(episode_rewards):.2f}")
+print(f"Min Reward: {np.min(episode_rewards):.2f}")
+print(f"Max Reward: {np.max(episode_rewards):.2f}")
 
 render_env.close()
