@@ -180,7 +180,7 @@ def generate_Task_sampler(action_type: str, num_envs):
 
 
 
-#test_PPO_functions()
+test_PPO_functions()
 test_PPO_training_loop()
 #test_RL2_training_loop()
 
