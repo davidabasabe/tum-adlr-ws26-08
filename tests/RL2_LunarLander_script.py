@@ -8,7 +8,8 @@ from functools import partial
 from RL2.TaskFactory import TaskSpec, TaskFactory
 from RL2.ValueNetwork import GRUValueNetwork
 from RL2.PolicyNetwork import GRUPolicyNetwork
-from RL2.RL2 import RL2_training_loop
+from RL2.RL2 import RL2_training_loop, RL2_policy_input_creator
+from RL2.utils import determine_action_number, determine_action_type
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 import torch
 import torch.nn as nn
@@ -194,8 +195,8 @@ print("GRU Value Network init worked")
 use_wandb = True
 if use_wandb:
     wandb.init(
-        project="rnn-ppo-lunar-lander",
-        name="recurrent-ppo-run",
+        project="rl2-lunar-lander",
+        name="rl2-run",
         config={
             # Training hyperparameters
             "gamma": gamma,
@@ -223,8 +224,8 @@ if use_wandb:
             "entropy_coeff": entropy_coeff,
             "gradient_max_norm": gradient_max_norm,
         },
-        tags=["PPO", "LunarLander", "Continuous", "Recurrent"], #TODO nicht mehr PPO
-        notes="Recurrent PPO training on continuous LunarLander with GRU networks" #TODO nicht mehr PPO
+        tags=["RL2", "LunarLander", "Continuous", "Recurrent"], 
+        notes="Recurrent RL2 training on continuous LunarLander with GRU networks" 
     )
 
 
@@ -296,30 +297,58 @@ else:
         wind_power=6.0,        # stronger wind
         turbulence_power=10.0,  # stronger turbulence
     )
+
+act_space = render_env.single_action_space
+num_actions = determine_action_number(render_env)
+action_type = determine_action_type(render_env)
+
 episode_rewards = []
+
+# ✅ Reset hidden state at the start of a trial, keep it throughout episodes
+policy_network.reset_hidden_state(batch_size=1, device=device)
+prev_network_input = None
 
 for episode in range(eval_episodes):
     obs, _ = render_env.reset()
     episode_reward = 0
     done = False
-    
-    # ✅ Reset hidden state at the start of each episode
-    policy_network.reset_hidden_state(batch_size=1, device=device)
+
+    # Convert obs to tensor
+    obs = torch.from_numpy(obs).float().to(device)
     
     while not done:
-        # Convert obs to tensor
-        obs_tensor = torch.from_numpy(obs).float().to(device)
+
+        if (prev_network_input is None):
+            # Previous action
+            if isinstance(render_env.action_space, gym.spaces.Discrete):
+                # One-hot vector of length n for each environment
+                prev_actions = torch.zeros(1, act_space.n)
+            else:  # continuous
+                act_dim = num_actions
+                prev_actions = torch.zeros(1, act_space.shape[0])
+            # Previous reward
+            prev_rewards = torch.zeros(1, 1)
+            # Previous done
+            prev_dones = torch.ones(1, 1)  # episode start signal
+
+            network_input = RL2_policy_input_creator(obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=device)
+        else:
+            network_input = prev_network_input
         
         # Get deterministic action
         with torch.no_grad():
-            action = policy_network.get_deterministic_argmax_action(obs_tensor)
+            action = policy_network.get_deterministic_argmax_action(network_input)
         
         next_obs, reward, terminated, truncated, info = render_env.step(action)
         episode_reward += reward
-        done = terminated or truncated
+        done = terminated | truncated
+
+        # Construct network input for next iteration
+        network_input = RL2_policy_input_creator(next_obs, action, reward, done, action_type, num_actions, device=device)
         
-        if not done:
-            obs = next_obs
+        
+        #if not done:
+        #    obs = next_obs
         
         render_env.render()
     

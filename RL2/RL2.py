@@ -189,8 +189,6 @@ def RL2_policy_input_creator(next_obs, prev_action, prev_reward, prev_done, acti
                 # indices -> convert to one-hot
                 action_t = F.one_hot(action_t.long(), num_classes=num_actions).float()  # [N, 1, num_actions]
 
-
-        
     else:
         action_t = torch.as_tensor(prev_action, device=device, dtype=torch.float32)
         if action_t.ndim == 1:
