@@ -84,7 +84,8 @@ def PPO_training_loop(
         with torch.no_grad():
             # network_inputs has shape [N, T+1, obs_dim] after extract_and_make_tensor
             # Get the network input that was used for the first action
-            policy.reset_hidden_state(batch_size=batch_size, device=device)
+            if (networks_are_recurrent):
+                policy.reset_hidden_state(batch_size=batch_size, device=device)
             first_network_input = network_inputs[:, 0, :]  # [N, obs_dim]
             if networks_are_recurrent:
                 first_network_input = first_network_input.unsqueeze(1)
@@ -185,10 +186,15 @@ def run_policy_in_env(
             # Track running rewards properly to handle early terminating environments
             current_rewards += rewards  # shape: [batch_size]
             done_flags = terminated | truncated
-            for e in range(batch_size):
-                if done_flags[e]:
-                    overall_rewards.append(current_rewards[e])
-                    current_rewards[e] = 0  # reset for next episode
+            if is_vectorized:
+                for e in range(batch_size):
+                    if done_flags[e]:
+                        overall_rewards.append(current_rewards[e])
+                        current_rewards[e] = 0  # reset for next episode
+            else:
+                if done_flags:
+                    overall_rewards.append(current_rewards[0])
+                    current_rewards[0] = 0
 
             # Check for pre horizon end
             if is_vectorized:
@@ -324,7 +330,9 @@ def PPO_update_networks(
 
     # Network inputs are T + 1 long to accomodate for next inputs and current inputs
     # Exclude the last input, as it is only necessary for gae
+    print(F"network_inputs shape before dropping the last on T dimension: {network_inputs.shape}")
     network_inputs = network_inputs[:, :-1, :]
+    print(F"network_inputs shape after dropping the last on T dimension: {network_inputs.shape}")
 
     ## Distinguish recurrent vs. Feedforward Networks for shape preprocessing
     N, T, D = network_inputs.shape
@@ -387,9 +395,11 @@ def PPO_update_networks(
                 value_network.reset_hidden_state(batch_size=batch_size, device=network_inputs.device)
 
             # -- For the policy --
-            assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {new_log_probs_batch.ndim} actions batch {actions_batch.ndim}"
+            
             net_inputs_shape = net_inputs_batch.shape
             actions_shape = actions_batch.shape
+            print(F"actions shape = {actions_shape}")
+            print(F"net_inputs_shape = {net_inputs_shape}")
 
             # Last dimension is always different, we only want to check that all dims before the last one are the same
             for shape_idx in range(actions.ndim - 1):
@@ -399,6 +409,8 @@ def PPO_update_networks(
             # print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
             # print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
             assert new_log_probs_batch.shape == old_log_probs_batch.shape, f"Shape mismatch: new_logs {new_log_probs_batch.shape}, old_logs {old_log_probs_batch.shape}"
+            # -> The following must not be the case for discrete actions space, actions will be (N,T) there and not (N,T,_)
+            #assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {net_inputs_batch.ndim} actions batch {actions_batch.ndim}"
 
             ratios = torch.exp(new_log_probs_batch - old_log_probs_batch)
             unclippeds = ratios * advantages_batch
