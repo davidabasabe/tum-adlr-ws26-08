@@ -4,12 +4,9 @@ from RL2.TaskFactory import TaskFactory
 from RL2.RecurrentPolicyNetwork import RecurrentPolicyNetwork
 from RL2.RecurrentValueNetwork import RecurrentValueNetwork
 from gymnasium.vector import VectorEnv
-from RL2.PPO import run_policy_in_env
-from RL2.utils import process_trial_trajectory
-from RL2.PPO import compute_advantages_and_returns
-from RL2.PPO import PPO_update_networks
-from RL2.utils import determine_action_type
-from RL2.utils import build_optimizers
+from RL2.PPO import run_policy_in_env, compute_advantages_and_returns, PPO_update_networks
+from RL2.utils import process_trial_trajectory, determine_action_type, build_optimizers, extract_and_make_tensor
+
 # from RL2.utils import dummy
 
 import torch.nn.functional as F
@@ -50,22 +47,51 @@ def RL2_training_loop(
             batch_size = 1
         policy.reset_hidden_state(batch_size=batch_size)
         value_network.reset_hidden_state(batch_size=batch_size)
-        trial_trajectory_list = []
+        tr_obs = []
+        tr_actions = []
+        tr_rewards = []
+        tr_next_obs = []
+        tr_terminateds = []
+        tr_truncateds = []
+        tr_infos = []
+        tr_old_log_probs = []
+        tr_network_inputs = []
+        prev_network_input = None
         for episode in range(episodes_per_trial):
                 obs, info = current_env.reset()
-                episode_trajectory, ep_obs_metrics  =  run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator)
-                trial_trajectory_list.append(episode_trajectory)
+                episode_trajectory, ep_obs_metrics  =  run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator, prev_network_input=prev_network_input)
+                ep_obs, ep_actions, ep_rewards, ep_next_obs, ep_terminateds, ep_truncateds, ep_infos, ep_old_log_probs, ep_network_inputs = extract_and_make_tensor(episode_trajectory,device, action_type)
+                tr_obs.append(ep_obs)
+                tr_actions.append(ep_actions)
+                tr_rewards.append(ep_rewards)
+                tr_next_obs.append(ep_next_obs)
+                tr_terminateds.append(ep_terminateds)
+                tr_truncateds.append(ep_truncateds)
+                tr_infos.append(ep_infos)
+                tr_old_log_probs.append(ep_old_log_probs)
+                tr_network_inputs.append(ep_network_inputs)
+                prev_network_input = ep_network_inputs[:, -1, :]
+                #tr_trajectory_list.append(episode_trajectory)
                 # The objective under this formulation is to maximize the expected total discounted reward accumulated during a trial rather than a single episode
         #print(F"dummy: {dummy(3)}")
-        tr_obs, tr_actions, tr_rewards, tr_next_obs, tr_terminateds, tr_truncateds, tr_infos, tr_old_log_probs, tr_entropies, tr_network_inputs = process_trial_trajectory(trial_trajectory_list, device, action_type)
+        #tr_obs, tr_actions, tr_rewards, tr_next_obs, tr_terminateds, tr_truncateds, tr_infos, tr_old_log_probs,  tr_network_inputs = process_tr_trajectory(tr_trajectory_list, device, action_type)
+        # concatenate over time dimension
+        tr_obs = torch.cat(tr_obs, dim=1)
+        tr_actions = torch.cat(tr_actions, dim=1)
+        tr_rewards = torch.cat(tr_rewards, dim=1)
+        tr_next_obs = torch.cat(tr_next_obs, dim=1)
+        tr_terminateds = torch.cat(tr_terminateds, dim=1)
+        tr_truncateds = torch.cat(tr_truncateds, dim=1)
+        tr_infos = [info for ep_infos in tr_infos for info in ep_infos]
+        tr_old_log_probs = torch.cat(tr_old_log_probs, dim=1)
+        tr_network_inputs = torch.cat(tr_network_inputs, dim=1)
         assert tr_obs.ndim == 3, tr_obs.shape
         N, T, D = tr_obs.shape
         expected_T = horizon * episodes_per_trial
         assert T == expected_T, f"T={T}, expected {expected_T}"
         print(F"| extracting trial trajectory into trial_xyz's worked")
         tr_advantages, tr_returns = compute_advantages_and_returns(
-            value_network,tr_rewards,tr_terminateds, tr_truncateds, tr_obs, tr_actions, 
-            tr_next_obs, gamma, gae_lambda,RL2_policy_input_creator, current_env, device)
+            value_network,tr_rewards,tr_terminateds, tr_truncateds, gamma, gae_lambda,tr_network_inputs, device)
         print("| computing advantages and returns worked")
         policy_optimizer, value_optimizer = build_optimizers(policy, value_network, 
                      policy_optimizer_args, value_optimizer_args)
@@ -148,9 +174,11 @@ def RL2_policy_input_creator(next_obs, prev_action, prev_reward, prev_done, acti
             action_t = action_t.unsqueeze(1)  # [N, T=1, act_dim]
 
     # Concatenate along last dimension
-    #print(obs_t.shape, action_t.shape, reward_t.shape, done_t.shape)
-    policy_input = torch.cat([obs_t, action_t, reward_t, done_t], dim=-1)  # [N, T, total_dim]
-    
-    return policy_input
+    print(obs_t.shape, action_t.shape, reward_t.shape, done_t.shape)
+    network_input = torch.cat([obs_t, action_t, reward_t, done_t], dim=-1)  # [N, T, total_dim]
+    # T is always 1 and this breaks later stuff
+    network_input = network_input.squeeze(1)
+    print(F"network_input shape = {network_input.shape}")
+    return network_input
 
 

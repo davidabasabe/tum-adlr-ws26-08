@@ -113,7 +113,8 @@ def run_policy_in_env(
         env: gym.Env,
         horizon: int,
         start_obs,
-        network_input_creator):
+        network_input_creator,
+        prev_network_input=None):
     trajectories = {
             "obs": [],
             "reward": [],
@@ -134,27 +135,39 @@ def run_policy_in_env(
         batch_size = start_obs.shape[0]
     else:
         batch_size = 1
-    
-    # Previous action
-    if isinstance(env.action_space, gym.spaces.Discrete):
-        # One-hot vector of length n for each environment
-        prev_actions = torch.zeros(batch_size, env.action_space.n)
-    else:  # continuous
-        act_dim = determine_action_number(env)
-        prev_actions = torch.zeros(batch_size, act_dim)
-    # Previous reward
-    prev_rewards = torch.zeros(batch_size, 1)
-
-    # Previous done
-    prev_dones = torch.ones(batch_size, 1)  # episode start signal
     num_actions = determine_action_number(env)
     action_type = determine_action_type(env)
+    if (prev_network_input is None):
+        # Previous action
+        if isinstance(env.action_space, gym.spaces.Discrete):
+            # One-hot vector of length n for each environment
+            prev_actions = torch.zeros(batch_size, env.action_space.n)
+        else:  # continuous
+            act_dim = determine_action_number(env)
+            prev_actions = torch.zeros(batch_size, act_dim)
+        # Previous reward
+        prev_rewards = torch.zeros(batch_size, 1)
 
+<<<<<<< HEAD
     # Pack dummy previous values and starting observations into network input creator for first network input
     network_input = network_input_creator(start_obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=None)
 
     # Save starting network input to get in the end T + 1 network inputs
     trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
+=======
+        # Previous done
+        prev_dones = torch.ones(batch_size, 1)  # episode start signal
+        
+
+        network_input = network_input_creator(start_obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=None)
+        trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
+    else:
+        network_input = prev_network_input
+    #if network_input.ndim == 3 and network_input.shape[1] == 1:
+    #    trajectories["network_inputs"].append(network_input[:, 0, :])  # [N, D]
+    #else:
+    
+>>>>>>> 192b3bf (RL2 training loop test now passes (only for syntax))
 
     # Initialise buffers for running rewards
     overall_rewards = []

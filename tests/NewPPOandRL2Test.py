@@ -118,7 +118,9 @@ def test_RL2_training_loop(
         for network_type in network_types:
             for environment_mode in environment_modes:
                 print(f"\033[31m{action_type} + {network_type} + {environment_mode}:\033[0m")
-                policy, value_network, env = create_test_env_and_networks(n_envs=num_envs, network_type=network_type, action_type=action_type, environment_mode=environment_mode, should_print=False, forRL2=True)
+                policy, value_network, env = create_test_env_and_networks(n_envs=num_envs, network_type=network_type, 
+                                                                          action_type=action_type, environment_mode=environment_mode, 
+                                                                          should_print=False, forRL2=True, device=device)
                 networks_are_recurrent = True if (network_type== "recurrent") else False
                 used_num_envs = 1 if (environment_mode=="single") else num_envs
                 MDP_sampler = generate_Task_sampler(action_type, num_envs) 
@@ -180,7 +182,13 @@ def generate_Task_sampler(action_type: str, num_envs):
 
 
 
+<<<<<<< HEAD
 test_PPO_functions()
 test_PPO_training_loop()
 #test_RL2_training_loop()
+=======
+#test_PPO_functions()
+#test_PPO_training_loop()
+test_RL2_training_loop()
+>>>>>>> 192b3bf (RL2 training loop test now passes (only for syntax))
 

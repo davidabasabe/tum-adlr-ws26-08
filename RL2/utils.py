@@ -26,7 +26,6 @@ def process_trial_trajectory(trial_trajectory_list, device, action_type):
     truncateds_list = []
     infos_list = []
     old_log_probs_list = []
-    entropies_list = []
     network_inputs_list = []
     
 
@@ -40,7 +39,6 @@ def process_trial_trajectory(trial_trajectory_list, device, action_type):
             truncateds,
             infos,
             old_log_probs,
-            entropies,
             network_inputs
         ) = extract_and_make_tensor(episode_trajectory, device, action_type)
 
@@ -52,7 +50,6 @@ def process_trial_trajectory(trial_trajectory_list, device, action_type):
         truncateds_list.append(truncateds)
         infos_list.append(infos)
         old_log_probs_list.append(old_log_probs)
-        entropies_list.append(entropies)
         network_inputs_list.append(network_inputs)
 
     # Concatenate along time dimension (dim=1)
@@ -63,7 +60,6 @@ def process_trial_trajectory(trial_trajectory_list, device, action_type):
     trial_terminateds = torch.cat(terminateds_list, dim=1)
     trial_truncateds = torch.cat(truncateds_list, dim=1)
     trial_old_log_probs = torch.cat(old_log_probs_list, dim=1)
-    trial_entropies = torch.cat(entropies_list, dim=1)
     trial_network_inputs = torch.cat(network_inputs_list, dim=1)  # <- batch-first, T dimension
 
     # infos are usually a list-of-lists; keep them as-is
@@ -78,7 +74,6 @@ def process_trial_trajectory(trial_trajectory_list, device, action_type):
         trial_truncateds,
         trial_infos,
         trial_old_log_probs,
-        trial_entropies,
         trial_network_inputs
     )
 
@@ -87,7 +82,7 @@ def log_info_in_wandb(information_dict: dict):
         wandb.log()
 
 def extract_and_make_tensor(trajectories, device, action_type: str):
-    def to_tensor_and_format(x, device, dtype=torch.float32, is_scalar=False):
+    def to_tensor_and_format(x, device, name, dtype=torch.float32, is_scalar=False):
         # Handle if x is already a list/stack of tensors
         if isinstance(x, list) and len(x) > 0 and isinstance(x[0], torch.Tensor):
             # Convert tensors to CPU numpy arrays first
@@ -112,24 +107,30 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
         elif x.ndim == 3:
             # Already [T, N, F] -> transpose to [N, T, F]
             x = x.transpose(0, 1)
+            
+        # elif x.ndim == 4: #Assumption: We are in RL2 and get something with (Episodes_per_trial, N,T,D). We want to concatenate to (N, E*T,D) since i.e. concatenate all the episodes on the time dimension
+        #     x = x.transpose(0,1) # -> (N,E,T,D)
+        #     N, E, T, D = x.shape
+        #     x = x.reshape(N,E*T,D)
+
         else:
-            raise ValueError(f"Unexpected ndim: {x.ndim}")
+            raise ValueError(f"Unexpected ndim for {name}: {x.ndim}, shape: {x.shape}")
         return x
 
     # Observations / features
-    obs = to_tensor_and_format(trajectories["obs"], device, dtype=torch.float32, is_scalar=False)
-    next_obs = to_tensor_and_format(trajectories["next_obs"], device, dtype=torch.float32, is_scalar=False)
+    obs = to_tensor_and_format(trajectories["obs"], device, "obs", dtype=torch.float32, is_scalar=False)
+    next_obs = to_tensor_and_format(trajectories["next_obs"], device, "next_obs",  dtype=torch.float32, is_scalar=False)
     if action_type == "continuous":
         actions = to_tensor_and_format(
             trajectories["action"],
-            device,
+            device, "action",
             dtype=torch.float32,
             is_scalar=False
         )
     elif action_type == "discrete":
         actions = to_tensor_and_format(
             trajectories["action"],
-            device,
+            device, "action",
             dtype=torch.long,
             is_scalar=True   # IMPORTANT
         ).squeeze(-1)        # (N,T,1) → (N,T)
@@ -138,11 +139,11 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
     #entropies = to_tensor_and_format(trajectories["entropies"], device, dtype=torch.float32, is_scalar=False)
 
     # Scalars
-    rewards = to_tensor_and_format(trajectories["reward"], device, dtype=torch.float32, is_scalar=True)
-    terminateds = to_tensor_and_format(trajectories["terminated"], device, dtype=torch.bool, is_scalar=True)
-    truncateds = to_tensor_and_format(trajectories["truncated"], device, dtype=torch.bool, is_scalar=True)
-    log_probs = to_tensor_and_format(trajectories["log_prob"], device, dtype=torch.float32, is_scalar=True)
-    network_inputs = to_tensor_and_format( trajectories["network_inputs"], device, dtype=torch.float32, is_scalar=False)
+    rewards = to_tensor_and_format(trajectories["reward"], device, "reward", dtype=torch.float32, is_scalar=True)
+    terminateds = to_tensor_and_format(trajectories["terminated"], device, "terminated", dtype=torch.bool, is_scalar=True)
+    truncateds = to_tensor_and_format(trajectories["truncated"], device,"truncated",  dtype=torch.bool, is_scalar=True)
+    log_probs = to_tensor_and_format(trajectories["log_prob"], device, "log_prob", dtype=torch.float32, is_scalar=True)
+    network_inputs = to_tensor_and_format( trajectories["network_inputs"], device, "network_inputs", dtype=torch.float32, is_scalar=False)
 
     infos = trajectories["info"]
 
