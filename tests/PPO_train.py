@@ -26,10 +26,11 @@ envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3", continuous=True) for _
 obs_space = envs.single_observation_space
 act_space = envs.single_action_space
 
+# Artificially creating a POMDP by removing 3 observation dimensions (velocities)
 if isinstance(obs_space, gym.spaces.Discrete):
-    in_features = obs_space.n
+    in_features = obs_space.n - 3
 else:
-    in_features = obs_space.shape[0]
+    in_features = obs_space.shape[0] - 3
 
 if isinstance(act_space, gym.spaces.Discrete):  
     out_features = act_space.n
@@ -128,20 +129,24 @@ if use_wandb:
     )
 
 # Network input creator for feedforward networks (no recurrence)
-def simple_network_input_creator(obs, prev_actions, prev_rewards, prev_dones, 
+def partial_obs_network_input_creator(obs, prev_actions, prev_rewards, prev_dones, 
                                   action_type, num_actions, device=None):
     """
     For feedforward networks, we just return the observation as-is.
-    The network's forward_preprocess will handle shape conversions.
+    To make the lunar lander env a POMDP, we need to remove some observations that the
+    will change the FFs' behaviour when training (velocities are missing)
+    Network input creator passes only positions x & y, angle, and whether lander's legs are touching the ground.
     """
-    # Just return the raw observation - let the network handle preprocessing
-    # This ensures we don't double-preprocess
-    return obs
+    # dim 0: x pos | dim 1: y pos | dim 4: angle | dims 6 & 7: bools for left and right leg touching the ground
+    # Testing how FF Nets react, and how much better/worse they perform with partial observability
+    dims_to_be_kept = [0, 1, 4, 6, 7]
+    partial_obs = obs[:, dims_to_be_kept]
+    return partial_obs
 
 # Before training
 print("Initial policy params sample:")
 for name, param in list(policy_network.named_parameters())[:2]:
-    print(f"{name}: {param.data.flatten()[:5]}")
+    print(f"{name}: {param.data.flatten()[:5]}") 
 # Training loop
 try:
         
@@ -158,7 +163,7 @@ try:
         gradient_max_norm=gradient_max_norm,
         gamma=gamma,
         gae_lambda=gae_lambda,
-        network_input_creator=simple_network_input_creator,
+        network_input_creator=partial_obs_network_input_creator,
         policy_optimizer_args=policy_optimizer_args,
         value_optimizer_args=value_optimizer_args,
         device=device,

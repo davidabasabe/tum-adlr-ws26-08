@@ -30,10 +30,11 @@ envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3", continuous=True) for _
 obs_space = envs.single_observation_space
 act_space = envs.single_action_space
 
+# Removing three obs dimensions to artificially create a POMDP
 if isinstance(obs_space, gym.spaces.Discrete):
-    in_features = obs_space.n
+    in_features = obs_space.n - 3
 else:
-    in_features = obs_space.shape[0]
+    in_features = obs_space.shape[0] - 3
 
 if isinstance(act_space, gym.spaces.Discrete):  
     out_features = act_space.n
@@ -114,7 +115,7 @@ use_wandb = True
 if use_wandb:
     wandb.init(
         project="rnn-ppo-lunar-lander",
-        name="recurrent-ppo-run",
+        name="pomdp_recurrent-ppo-run",
         config={
             # Training hyperparameters
             "gamma": gamma,
@@ -151,13 +152,21 @@ if use_wandb:
 #######################################
 
 # Network input creator for recurrent networks (standard recurrent PPO)
-def simple_network_input_creator(obs, prev_actions, prev_rewards, prev_dones, 
+def partial_obs_network_input_creator(obs, prev_actions, prev_rewards, prev_dones, 
                                   action_type, num_actions, device=None):
     """
     For standard recurrent PPO, we just return the observation.
-    The GRU's hidden state handles temporal dependencies.
+    To make the lunar lander env a POMDP, we need to remove some observations that the
+    RNNs would have to deduce from limited information, e.g. deduce velocities, linear and angular,
+    from past known positions in time.
+    Network input creator passes only positions x & y, angle, and whether lander's legs are touching the ground.
     """
-    return obs
+
+    # dim 0: x pos | dim 1: y pos | dim 4: angle | dims 6 & 7: bools for left and right leg touching the ground
+    # RNNs will have to deduce speed and acceleration (linear and angular) importance from partial obs and rewards
+    dims_to_be_kept = [0, 1, 4, 6, 7]
+    partial_obs = obs[:, dims_to_be_kept]
+    return partial_obs
 
 # Before training
 print("Initial policy params sample:")
@@ -182,7 +191,7 @@ try:
         gradient_max_norm=gradient_max_norm,
         gamma=gamma,
         gae_lambda=gae_lambda,
-        network_input_creator=simple_network_input_creator,
+        network_input_creator=partial_obs_network_input_creator,
         policy_optimizer_args=policy_optimizer_args,
         value_optimizer_args=value_optimizer_args,
         device=device,
@@ -196,7 +205,7 @@ finally:
     if use_wandb:
         wandb.finish()
     timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
-    directory = Path(f"models/gru_{timestamp}")
+    directory = Path(f"models/gru_pomdp_{timestamp}")
     directory.mkdir(parents=True, exist_ok=True)
     policy_name = 'policy.pth'
     value_net_name = 'value_function.pth'
@@ -204,8 +213,8 @@ finally:
     if model_name:
         policy_name = model_name + '_policy.pth'
         value_net_name = model_name + '_value_function.pth'
-    torch.save(policy_network.state_dict(), f"models/gru_{timestamp}/{policy_name}")
-    torch.save(value_network.state_dict(), f"models/gru_{timestamp}/{value_net_name}")
+    torch.save(policy_network.state_dict(), f"models/gru_pomdp_{timestamp}/{policy_name}")
+    torch.save(value_network.state_dict(), f"models/gru_pomdp_{timestamp}/{value_net_name}")
     print("Training completed")
 
 # After training  
