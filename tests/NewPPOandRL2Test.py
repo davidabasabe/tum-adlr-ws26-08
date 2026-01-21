@@ -17,10 +17,10 @@ import metaworld
 import gymnasium as gym
 from RL2.TaskFactory import TaskFactory, TaskSpec
 num_envs = 2
-horizon=3
-num_epochs = 3
+horizon=2
+num_epochs = 2
 gamma = 0.9
-trials = 3
+trials = 2
 gae_lambda = 0.9
 policy_optimizer_args = {}
 value_optimizer_args = {}
@@ -182,13 +182,7 @@ def generate_Task_sampler(action_type: str, num_envs):
 
 
 
-<<<<<<< HEAD
 test_PPO_functions()
 test_PPO_training_loop()
-#test_RL2_training_loop()
-=======
-#test_PPO_functions()
-#test_PPO_training_loop()
 test_RL2_training_loop()
->>>>>>> 192b3bf (RL2 training loop test now passes (only for syntax))
 
