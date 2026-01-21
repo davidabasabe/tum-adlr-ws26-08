@@ -84,14 +84,12 @@ def PPO_training_loop(
         with torch.no_grad():
             # network_inputs has shape [N, T+1, obs_dim] after extract_and_make_tensor
             # Get the network input that was used for the first action
-                
-            first_network_input = network_inputs[:, 0, :]  # [N, obs_dim]
-            first_actions = actions[:, 0] # [N, action_dim] or [N] for discrete
-
-            if networks_are_recurrent:
+            if (networks_are_recurrent):
                 policy.reset_hidden_state(batch_size=batch_size, device=device)
+            first_network_input = network_inputs[:, 0, :]  # [N, obs_dim]
+            if networks_are_recurrent:
                 first_network_input = first_network_input.unsqueeze(1)
-                first_actions = first_actions.unsqueeze(1)  
+            first_actions = actions[:, 0].unsqueeze(1)  # [N, action_dim] or [N] for discrete
             
             test_log_prob, _ = policy.get_log_prob_and_entropy(first_network_input, first_actions)
             old_squeezed = old_log_probs[:, 0].squeeze(-1)  # Shape: [N]
@@ -152,12 +150,13 @@ def run_policy_in_env(
     num_actions = determine_action_number(env)
     action_type = determine_action_type(env)
 
+    # Pack dummy previous values and starting observations into network input creator for first network input
     network_input = network_input_creator(start_obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=None)
-    #if network_input.ndim == 3 and network_input.shape[1] == 1:
-    #    trajectories["network_inputs"].append(network_input[:, 0, :])  # [N, D]
-    #else:
+
+    # Save starting network input to get in the end T + 1 network inputs
     trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
 
+    # Initialise buffers for running rewards
     overall_rewards = []
     current_rewards = np.zeros(batch_size)
     
@@ -165,10 +164,14 @@ def run_policy_in_env(
         obs = start_obs
         
         for time_step in range(horizon):
+
             actions, log_probs = policy.sample_probabilistic_action(network_input)
             next_obs, rewards, terminated, truncated, info = env.step(actions)
+
             # Construct network input for next iteration
             network_input = network_input_creator(next_obs, actions, rewards, terminated | truncated, action_type, num_actions, device=None)
+
+            # Store trajectory information
             trajectories["obs"].append(obs)
             trajectories["action"].append(actions)
             trajectories["reward"].append(rewards)
@@ -177,21 +180,22 @@ def run_policy_in_env(
             trajectories["truncated"].append(truncated)
             trajectories["info"].append(info)
             trajectories["log_prob"].append(log_probs)
-            #trajectories["entropies"].append(entropies)
-            # If T dimension exists and is 1, remove it; otherwise keep as-is
-            #if network_input.ndim == 3 and network_input.shape[1] == 1:
-            #    trajectories["network_inputs"].append(network_input[:, 0, :])  # [N, D]
-            #else:
+
             # Network inputs is 1 element longer than the horizon to accomodate current and next inputs
             trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
 
             # Track running rewards properly to handle early terminating environments
             current_rewards += rewards  # shape: [batch_size]
             done_flags = terminated | truncated
-            for e in range(batch_size):
-                if done_flags[e]:
-                    overall_rewards.append(current_rewards[e])
-                    current_rewards[e] = 0  # reset for next episode
+            if is_vectorized:
+                for e in range(batch_size):
+                    if done_flags[e]:
+                        overall_rewards.append(current_rewards[e])
+                        current_rewards[e] = 0  # reset for next episode
+            else:
+                if done_flags:
+                    overall_rewards.append(current_rewards[0])
+                    current_rewards[0] = 0
 
             # Check for pre horizon end
             if is_vectorized:
@@ -202,6 +206,7 @@ def run_policy_in_env(
                 if terminated or truncated:
                     print(f"premature termination in time step {time_step} of {horizon}")
                     break
+
             # for next time_step:
             obs = next_obs
             prev_actions = actions
@@ -217,7 +222,7 @@ def run_policy_in_env(
     print(f"Trajectories that terminated naturally: {num_terminated}/{batch_size}")
 
     # --- Logging observation metrics using per-episode returns ---
-    if len(rewards) > 0:
+    if len(overall_rewards) > 0:
         rewards_array = np.array(overall_rewards)
         mean_reward = rewards_array.mean()
         max_reward = rewards_array.max()
@@ -244,12 +249,9 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
     # Reset hidden state if value network is recurrent
     if hasattr(value_network, "reset_hidden_state"):
         value_network.reset_hidden_state(batch_size=N, device=device)
-    #action_type = determine_action_type(env)
-    #num_actions = determine_action_number(env)
-    # next_obs, prev_action, prev_reward, prev_done, action_type, num_actions, device=None
 
     with torch.no_grad():
-        #value_inputs = network_inputs[:, :T, :]
+
         # Values from all T + 1 steps 
         all_values = value_network(network_inputs)
 
@@ -260,19 +262,11 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
 
         # Current values from T steps
         values = all_values[:, :T]
-        #if values.ndim == 1: #assumption: (T)
-        #    values = values.unsqueeze(0)   # -> (1, T) 
-        #elif values.ndim == 3:# Assumption: (N, T, 1)
-        #    values = values.squeeze(-1) # -> (N, T) -> Values are always scalar
-
-        #next_value_inputs = network_inputs[:, 1:, :]
 
         # Next values from T timesteps
         next_values = all_values[:, 1:]
-        #if next_values.ndim == 1:
-        #    next_values = next_values.unsqueeze(0)
-        #elif next_values.ndim == 3:# Assumption: (N, T, 1)
-        #    next_values = next_values.squeeze(-1) # -> (N, T) -> Values are always scalar
+
+        # Mask next values with zeros in episodes that have ended before the end of the horizon
         next_values = next_values * (1.0 - terminateds.squeeze(-1).float())
 
     print(f"Values - min: {values.min():.2f}, max: {values.max():.2f}, mean: {values.mean():.2f}")
@@ -327,7 +321,9 @@ def PPO_update_networks(
 
     # Network inputs are T + 1 long to accomodate for next inputs and current inputs
     # Exclude the last input, as it is only necessary for gae
+    print(F"network_inputs shape before dropping the last on T dimension: {network_inputs.shape}")
     network_inputs = network_inputs[:, :-1, :]
+    print(F"network_inputs shape after dropping the last on T dimension: {network_inputs.shape}")
 
     ## Distinguish recurrent vs. Feedforward Networks for shape preprocessing
     N, T, D = network_inputs.shape
@@ -354,30 +350,24 @@ def PPO_update_networks(
     value_losses = []
     kl_divs = []
 
-    #print(F"What PPO thinks:\n num_envs:{N}\n horizon: {T}\n obs_dim: {D}")
     for epoch in range(num_epochs):
-        # everything is shape (N * T, D)
+        # Everything is shape (N * T, D) for FF -> batching random steps together
+        # For RNNs, shape is maintained as (N, T, D) -> complete trajectories are batched together, but the timesteps and their sequence are not touched
+        # Means: FF -> (N * T, D) -> batch any random step from any env | RNNs -> (N, T, D) -> batch along N: if 100 envs and batch size is 10, we take (10, T, D) and process them,
+        # leaving the temporal structure untouched
         indices = torch.randperm(num_samples)
 
-        # what do we do for shapes (N, T, D)?
         for current_index in range(0, num_samples, mini_batch_size):
-            if networks_are_recurrent and current_index == 0 and epoch == 0:
-                h_norm = policy.hidden_state.norm().item()
-                print(f"Policy hidden state norm: {h_norm:.4f}")
+            #if networks_are_recurrent and current_index == 0 and epoch == 0:
+            #    h_norm = policy.hidden_state.norm().item()
+            #    print(f"Policy hidden state norm: {h_norm:.4f}")
             idx = indices[current_index:min(current_index + mini_batch_size, num_samples)]
-            # if (current_index == 0 and epoch == 0):
-            #     print(F"returns has type: {type(returns)}")
-            #     print(F"returns shape: {returns.shape}")
-            #     print(F"actions_batch.shape: {actions.shape}")
-            #     print(F"old_log_probs_batch: {old_log_probs.shape}")
-            #     print(F"advantages_batch: {advantages.shape}")
+
             net_inputs_batch = network_inputs[idx]
             actions_batch = actions[idx]
             old_log_probs_batch = old_log_probs[idx]
             returns_batch = returns[idx]
             advantages_batch = advantages[idx]
-
-            #advantages_batch = (advantages_batch - advantages_batch.mean()) / (advantages_batch.std() + 1e-8)
 
             if (old_log_probs_batch.ndim == 3):
                 old_log_probs_batch = old_log_probs_batch.squeeze(-1)
@@ -390,19 +380,22 @@ def PPO_update_networks(
                 value_network.reset_hidden_state(batch_size=batch_size, device=network_inputs.device)
 
             # -- For the policy --
+            
+            net_inputs_shape = net_inputs_batch.shape
+            actions_shape = actions_batch.shape
+            print(F"actions shape = {actions_shape}")
+            print(F"net_inputs_shape = {net_inputs_shape}")
+
+            # Last dimension is always different, we only want to check that all dims before the last one are the same
+            for shape_idx in range(actions.ndim - 1):
+                assert net_inputs_shape[shape_idx] == actions_shape[shape_idx], f"Dimension size mismatch in dimension {shape_idx}: net_inputs {net_inputs_shape[shape_idx]}, actions {actions_shape[shape_idx]}"
 
             new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(net_inputs_batch, actions_batch)
             # print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
             # print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
             assert new_log_probs_batch.shape == old_log_probs_batch.shape, f"Shape mismatch: new_logs {new_log_probs_batch.shape}, old_logs {old_log_probs_batch.shape}"
-
-            assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {new_log_probs_batch.ndim} actions batch {actions_batch.ndim}"
-            net_inputs_shape = net_inputs_batch.shape
-            actions_shape = actions_batch.shape
-
-            # Last dimension is always different, we only want to check that all dims before the last one are the same
-            for shape_idx in range(actions.ndim - 1):
-                assert net_inputs_shape[shape_idx] == actions_shape[shape_idx], f"Dimension size mismatch in dimension {shape_idx}: net_inputs {net_inputs_shape[shape_idx]}, actions {actions_shape[shape_idx]}"
+            # -> The following must not be the case for discrete actions space, actions will be (N,T) there and not (N,T,_)
+            #assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {net_inputs_batch.ndim} actions batch {actions_batch.ndim}"
 
             ratios = torch.exp(new_log_probs_batch - old_log_probs_batch)
             unclippeds = ratios * advantages_batch
