@@ -31,14 +31,14 @@ hidden_size = 256
 num_layers = 2
 
 # RL² hyperparameters
-gamma = 0.995
-gae_lambda = 0.98
+gamma = 0.99
+gae_lambda = 0.95
 horizon = 500  # MetaWorld episodes are typically 500 steps
-iterations = 200
+iterations = 250
 clip_epsilon = 0.2
-entropy_coeff = 0.01
+entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 40  # Number of different tasks to sample
+trials = 2000  # Number of different tasks to sample
 episodes_per_trial = 5  # Episodes per task (adaptation opportunity)
 
 # Optimizer arguments
@@ -54,14 +54,14 @@ value_optimizer_args = {
     "betas": (0.9, 0.999)
 }
 
-num_epochs = 5
-mini_batch_size = 10
+num_epochs = 3
+mini_batch_size = 5
 
-n_envs = 100  # Parallel environments per task
+n_envs = 20  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
-eval_episodes_per_trial = 5
+eval_episodes_per_trial = 7
 evaluate_inside_distribution = False  # Set to False to test on held-out test tasks
 
 ####################################################

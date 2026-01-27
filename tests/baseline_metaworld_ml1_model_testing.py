@@ -102,8 +102,8 @@ print(f"Action dim: {out_features}")
 hidden_size = 256
 num_layers = 2
 
-val_hidden_size= 512
-val_num_layers = 4
+val_hidden_size= 256
+val_num_layers = 2
 
 # Create GRU module for policy
 policy_gru = nn.GRU(
@@ -126,7 +126,7 @@ print("GRU Policy Network initialized")
 #######################################
 
 # Update this path to your trained model
-model_path = "models/metaworld_baseline_2026-01-26_18-43-57/metaworld_pick-place-v3_ppo_policy.pth"
+model_path = "models/metaworld_baseline_2026-01-27_16-04-10/metaworld_pick-place-v3_ppo_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))
@@ -299,7 +299,7 @@ try:
 
     print("\n=== Starting Evaluation ===")
 
-    eval_episodes = 3
+    eval_episodes = 5
     episode_rewards = []
     episode_successes = []
     horizon = 500  # MetaWorld episode length
