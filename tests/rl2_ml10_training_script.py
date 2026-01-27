@@ -38,7 +38,7 @@ iterations = 250
 clip_epsilon = 0.2
 entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 2000  # Number of different tasks to sample
+trials = 2500  # Number of different tasks to sample
 episodes_per_trial = 5  # Episodes per task (adaptation opportunity)
 
 # Optimizer arguments
@@ -57,7 +57,7 @@ value_optimizer_args = {
 num_epochs = 3
 mini_batch_size = 5
 
-n_envs = 20  # Parallel environments per task
+n_envs = 15  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
