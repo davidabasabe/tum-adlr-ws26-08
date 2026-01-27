@@ -48,6 +48,7 @@ def PPO_training_loop(
         gae_lambda,
         network_input_creator,
         iterations,
+        tbptt_chunk_size: int = 100,
         policy_optimizer_args=None, 
         value_optimizer_args=None,
         device=torch.device("cuda" if torch.cuda.is_available() else "cpu"),
@@ -98,7 +99,7 @@ def PPO_training_loop(
             #print(f"Recomputed log_probs: {test_log_prob}")
             print(f"Difference: {(old_squeezed - test_log_prob).abs().mean():.6f}")
         training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, network_inputs, actions, old_log_probs, advantages, returns, networks_are_recurrent,
-            action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm)
+            action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm, tbptt_chunk_size=tbptt_chunk_size)
 
         overall_metrics = observation_metrics | training_metrics
 
@@ -311,7 +312,8 @@ def PPO_update_networks(
         clip_epsilon: float,
         mini_batch_size: int,
         entropy_coeff: float,
-        gradient_max_norm: float
+        gradient_max_norm: float,
+        tbptt_chunk_size: int = 100
         ):
     
     # Normalise globally
@@ -340,8 +342,11 @@ def PPO_update_networks(
         advantages = advantages.reshape(N*T)  
         returns = returns.reshape(N*T)           
         num_samples = N*T
+        total_timesteps = N*T
+        tbptt_chunk_size = total_timesteps
     else:
         num_samples = N
+        total_timesteps = T
 
     advantages = advantages.detach()
     old_log_probs = old_log_probs.detach()
@@ -364,13 +369,13 @@ def PPO_update_networks(
             #if networks_are_recurrent and current_index == 0 and epoch == 0:
             #    h_norm = policy.hidden_state.norm().item()
             #    print(f"Policy hidden state norm: {h_norm:.4f}")
-            idx = indices[current_index:min(current_index + mini_batch_size, num_samples)]
+            envs_batch_idx = indices[current_index:min(current_index + mini_batch_size, num_samples)]
 
-            net_inputs_batch = network_inputs[idx]
-            actions_batch = actions[idx]
-            old_log_probs_batch = old_log_probs[idx]
-            returns_batch = returns[idx]
-            advantages_batch = advantages[idx]
+            net_inputs_batch = network_inputs[envs_batch_idx]
+            actions_batch = actions[envs_batch_idx]
+            old_log_probs_batch = old_log_probs[envs_batch_idx]
+            returns_batch = returns[envs_batch_idx]
+            advantages_batch = advantages[envs_batch_idx]
 
             if (old_log_probs_batch.ndim == 3):
                 old_log_probs_batch = old_log_probs_batch.squeeze(-1)
@@ -378,81 +383,110 @@ def PPO_update_networks(
                 advantages_batch = advantages_batch.squeeze(-1)
             
             if networks_are_recurrent:
-                batch_size = len(idx)
+                batch_size = len(envs_batch_idx)
                 policy.reset_hidden_state(batch_size=batch_size, device=network_inputs.device)
                 value_network.reset_hidden_state(batch_size=batch_size, device=network_inputs.device)
 
-            # -- For the policy --
-            
-            net_inputs_shape = net_inputs_batch.shape
-            actions_shape = actions_batch.shape
-            #print(F"actions shape = {actions_shape}")
-            #print(F"net_inputs_shape = {net_inputs_shape}")
+            # Loop for truncated backpropagation through time
+            # If recurrent, total timesteps is T and chunk size is used
+            # If not recurrent, original batches are used, and
+            # only one loop happens as the tbptt chunk size is equal to the entire
+            # batch size N*T, equalling normal FF training
 
-            # Last dimension is always different, we only want to check that all dims before the last one are the same
-            for shape_idx in range(actions.ndim - 1):
-                assert net_inputs_shape[shape_idx] == actions_shape[shape_idx], f"Dimension size mismatch in dimension {shape_idx}: net_inputs {net_inputs_shape[shape_idx]}, actions {actions_shape[shape_idx]}"
+            for t_start in range(0, total_timesteps, tbptt_chunk_size):
+                t_end = min(t_start + tbptt_chunk_size, total_timesteps)
 
-            new_log_probs_batch, entropies_batch = policy.get_log_prob_and_entropy(net_inputs_batch, actions_batch)
-            # print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
-            # print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
-            assert new_log_probs_batch.shape == old_log_probs_batch.shape, f"Shape mismatch: new_logs {new_log_probs_batch.shape}, old_logs {old_log_probs_batch.shape}"
-            # -> The following must not be the case for discrete actions space, actions will be (N,T) there and not (N,T,_)
-            #assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {net_inputs_batch.ndim} actions batch {actions_batch.ndim}"
+                # Recurrent: Correct indexing to retrieve time chunks
+                if networks_are_recurrent:
+                    net_inputs_chunk = net_inputs_batch[:, t_start:t_end, :]
+                    actions_chunk = actions_batch[:, t_start:t_end, :]
+                    old_log_probs_chunk = old_log_probs_batch[:, t_start:t_end]
+                    returns_chunk = returns_batch[:, t_start:t_end, :]
+                    advantages_chunk = advantages_batch[:, t_start:t_end]
 
-            ratios = torch.exp(new_log_probs_batch - old_log_probs_batch)
-            unclippeds = ratios * advantages_batch
-            clippeds = torch.clamp(ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * advantages_batch
-            pure_objectives = torch.min(unclippeds, clippeds)
+                    # Detach hidden states to truncate gradients
+                    policy.detach_hidden_state()
+                    value_network.detach_hidden_state()
+                
+                # Non-recurrent: one pass in the loop, where the entire batch is the time chunk (normal baclpropagation)
+                else: 
+                    net_inputs_chunk = net_inputs_batch
+                    actions_chunk = actions_batch
+                    old_log_probs_chunk = old_log_probs_batch
+                    returns_chunk = returns_batch
+                    advantages_chunk = advantages_batch
 
-            # entropy loss term for exploration
-            entropy_loss = entropies_batch.mean()
+                # -- For the policy --
 
-            # compute loss ('-' because we maximize)
-            policy_loss = -pure_objectives.mean() - (entropy_coeff * entropy_loss)
-            policy_optimizer.zero_grad()
-            policy_loss.backward()
-            torch.nn.utils.clip_grad_norm_(policy.parameters(), max_norm=gradient_max_norm)
-            policy_optimizer.step()
+                net_inputs_shape = net_inputs_chunk.shape
+                actions_shape = actions_chunk.shape
+                #print(F"actions shape = {actions_shape}")
+                #print(F"net_inputs_shape = {net_inputs_shape}")
 
-            # -- For the value_network --
-            value_preds = value_network(net_inputs_batch)
-            if value_preds.shape[0] == 1: # (1,T,?) -> (T,?) (happens for single env)
-                value_preds = value_preds.squeeze(0)
-            if value_preds.shape[-1] == 1: # 
-                value_preds = value_preds.squeeze(-1)
-            if returns_batch.ndim == 3 and returns_batch.shape[-1] == 1:
-                returns_batch = returns_batch.squeeze(-1)  # shape -> (N, T)
-            if returns_batch.ndim == 2 and returns_batch.shape[0] == 1:
-               returns_batch = returns_batch.squeeze(0)  # shape -> (T)
+                # Last dimension is always different, we only want to check that all dims before the last one are the same
+                for shape_idx in range(actions.ndim - 1):
+                    assert net_inputs_shape[shape_idx] == actions_shape[shape_idx], f"Dimension size mismatch in dimension {shape_idx}: net_inputs {net_inputs_shape[shape_idx]}, actions {actions_shape[shape_idx]}"
 
-            assert value_preds.shape == returns_batch.shape, f"Shape mismatch: value_preds {value_preds.shape}, returns_batch {returns_batch.shape}"
+                new_log_probs_chunk, entropies_chunk = policy.get_log_prob_and_entropy(net_inputs_chunk, actions_chunk)
+                # print(F"new_log_probs_batch: {new_log_probs_batch.shape}")
+                # print(F"old_log_probs_batch: {old_log_probs_batch.shape}")
+                assert new_log_probs_chunk.shape == old_log_probs_chunk.shape, f"Shape mismatch: new_logs {new_log_probs_chunk.shape}, old_logs {old_log_probs_chunk.shape}"
+                # -> The following must not be the case for discrete actions space, actions will be (N,T) there and not (N,T,_)
+                #assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {net_inputs_batch.ndim} actions batch {actions_batch.ndim}"
 
-            value_loss = value_loss_function(value_preds, returns_batch)
-            value_optimizer.zero_grad()
-            value_loss.backward()
-            torch.nn.utils.clip_grad_norm_(
-                value_network.parameters(),
-                max_norm=gradient_max_norm
-            )
-            value_optimizer.step()
+                ratios = torch.exp(new_log_probs_chunk - old_log_probs_chunk)
+                unclippeds = ratios * advantages_chunk
+                clippeds = torch.clamp(ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * advantages_chunk
+                pure_objectives = torch.min(unclippeds, clippeds)
 
-            # Storing values for logging
-            kl_div = (old_log_probs_batch - new_log_probs_batch).mean().item()
-            kl_divs.append(kl_div)
-            # EARLY STOPPING
-            if len(kl_divs) > 0 and np.mean(kl_divs) > 0.015:  # target_kl threshold
-                print(f"Early stop at epoch {epoch} due to KL={np.mean(kl_divs):.4f}")
-                return {
-                    "Policy Loss": np.mean(policy_losses) if policy_losses else 0,
-                    "Value Loss": np.mean(value_losses) if value_losses else 0,
-                    "Entropy": np.mean(entropy_losses) if entropy_losses else 0,
-                    "Approx KL Divergence": np.mean(kl_divs)
-                }
-            policy_ratios.append(ratios.mean().item())
-            entropy_losses.append(entropy_loss.item())
-            policy_losses.append(policy_loss.item())
-            value_losses.append(value_loss.item())
+                # entropy loss term for exploration
+                entropy_loss = entropies_chunk.mean()
+
+                # compute loss ('-' because we maximize)
+                policy_loss = -pure_objectives.mean() - (entropy_coeff * entropy_loss)
+                policy_optimizer.zero_grad()
+                policy_loss.backward()
+                torch.nn.utils.clip_grad_norm_(policy.parameters(), max_norm=gradient_max_norm)
+                policy_optimizer.step()
+
+                # -- For the value_network --
+                value_preds = value_network(net_inputs_chunk)
+                if value_preds.shape[0] == 1: # (1,T,?) -> (T,?) (happens for single env)
+                    value_preds = value_preds.squeeze(0)
+                if value_preds.shape[-1] == 1: # 
+                    value_preds = value_preds.squeeze(-1)
+                if returns_chunk.ndim == 3 and returns_chunk.shape[-1] == 1:
+                    returns_chunk = returns_chunk.squeeze(-1)  # shape -> (N, T)
+                if returns_chunk.ndim == 2 and returns_chunk.shape[0] == 1:
+                   returns_chunk = returns_chunk.squeeze(0)  # shape -> (T)
+
+                assert value_preds.shape == returns_chunk.shape, f"Shape mismatch: value_preds {value_preds.shape}, returns_chunk {returns_chunk.shape}"
+
+                value_loss = value_loss_function(value_preds, returns_chunk)
+                value_optimizer.zero_grad()
+                value_loss.backward()
+                torch.nn.utils.clip_grad_norm_(
+                    value_network.parameters(),
+                    max_norm=gradient_max_norm
+                )
+                value_optimizer.step()
+
+                # Storing values for logging
+                kl_div = (old_log_probs_chunk - new_log_probs_chunk).mean().item()
+                kl_divs.append(kl_div)
+                # EARLY STOPPING
+                if len(kl_divs) > 0 and np.mean(kl_divs) > 0.015:  # target_kl threshold
+                    print(f"Early stop at epoch {epoch} due to KL={np.mean(kl_divs):.4f}")
+                    return {
+                        "Policy Loss": np.mean(policy_losses) if policy_losses else 0,
+                        "Value Loss": np.mean(value_losses) if value_losses else 0,
+                        "Entropy": np.mean(entropy_losses) if entropy_losses else 0,
+                        "Approx KL Divergence": np.mean(kl_divs)
+                    }
+                policy_ratios.append(ratios.mean().item())
+                entropy_losses.append(entropy_loss.item())
+                policy_losses.append(policy_loss.item())
+                value_losses.append(value_loss.item())
 
     training_metrics = {
         "Policy Loss": np.mean(policy_losses),

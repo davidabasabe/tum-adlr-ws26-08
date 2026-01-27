@@ -74,17 +74,18 @@ print(f"Action dim: {out_features}")
 hidden_size = 256
 num_layers = 2
 
-val_hidden_size= 512
-val_num_layers = 4
+val_hidden_size= 256
+val_num_layers = 2
 
 # Hyperparameters
-gamma = 0.995
-gae_lambda = 0.98 # Think of long term reward assignment
+gamma = 0.99
+gae_lambda = 0.95 # Think of long term reward assignment
 horizon = 500  # MetaWorld episodes are typically 500 steps
-iterations = 300
+iterations = 400
 clip_epsilon = 0.2
 entropy_coeff = 0.01
 gradient_max_norm = 0.5
+tbptt_chunk_size = 100
 
 # Optimizer arguments
 policy_optimizer_args = {
@@ -99,7 +100,7 @@ value_optimizer_args = {
     "betas": (0.9, 0.999)
 }
 
-num_epochs = 10
+num_epochs = 5
 mini_batch_size = 10 # Batches are done per n envs, so 5 means 5 parallel envs are processed at the same time
 
 #######################################
@@ -215,6 +216,7 @@ try:
         gradient_max_norm=gradient_max_norm,
         gamma=gamma,
         gae_lambda=gae_lambda,
+        tbptt_chunk_size=tbptt_chunk_size,
         network_input_creator=simple_network_input_creator,
         policy_optimizer_args=policy_optimizer_args,
         value_optimizer_args=value_optimizer_args,

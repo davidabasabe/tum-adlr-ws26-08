@@ -91,7 +91,7 @@ num_epochs = 3
 mini_batch_size = 1024
 
 # W&B Configuration
-use_wandb = False
+use_wandb = True
 if use_wandb:
     wandb.init(
         project="ppo-lunar-lander",

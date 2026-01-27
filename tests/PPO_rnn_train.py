@@ -72,6 +72,7 @@ value_optimizer_args = {
 
 num_epochs = 3
 mini_batch_size = 10
+tbptt_chunk_size = 100
 
 #######################################
 ##         NETWORK CREATION          ##
@@ -182,6 +183,7 @@ try:
         gradient_max_norm=gradient_max_norm,
         gamma=gamma,
         gae_lambda=gae_lambda,
+        tbptt_chunk_size=tbptt_chunk_size,
         network_input_creator=simple_network_input_creator,
         policy_optimizer_args=policy_optimizer_args,
         value_optimizer_args=value_optimizer_args,
