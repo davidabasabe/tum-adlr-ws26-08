@@ -30,15 +30,18 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 hidden_size = 256
 num_layers = 2
 
+val_hidden_size = 512
+val_num_layers = 4
+
 # RL² hyperparameters
 gamma = 0.995
 gae_lambda = 0.98
 horizon = 500  # MetaWorld episodes are typically 500 steps
-iterations = 200
+iterations = 400
 clip_epsilon = 0.2
-entropy_coeff = 0.01
+entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 40  # Number of different tasks to sample
+trials = 70  # Number of different tasks to sample
 episodes_per_trial = 5  # Episodes per task (adaptation opportunity)
 
 # Optimizer arguments
@@ -49,7 +52,7 @@ policy_optimizer_args = {
 }
 
 value_optimizer_args = {
-    "lr": 3e-4,
+    "lr": 2e-4,
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
