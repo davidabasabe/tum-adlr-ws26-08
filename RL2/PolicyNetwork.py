@@ -312,7 +312,6 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             dist = torch.distributions.Categorical(logits=logits)
         return dist
         
-    # MUST DETACH H FOR EVERY PPO STEP!!!!
     def sample_probabilistic_action(self, obs):
         """
         Samples an action from the policy distribution and computes its log probability.
@@ -344,6 +343,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         # For batched inputs, but a single timestep
         elif obs.ndim == 2:
             obs = obs.unsqueeze(1)  # (N, 1, D)
+            if obs.shape[0] == 1:
+                single_state = True
         elif obs.ndim == 3 and obs.shape[1] > 1:
             raise ValueError("Sampling an action should have time dimension 1")
         #else: # For (N, T, D) Case (Not useful for sampling 1 action, N, 1, D shape ensured before)
