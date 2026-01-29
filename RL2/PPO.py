@@ -72,7 +72,7 @@ def PPO_training_loop(
                 batch_size = 1
             policy.reset_hidden_state(batch_size=batch_size, device=device)
 
-        trajectories, observation_metrics = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=network_input_creator)
+        trajectories, observation_metrics = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=network_input_creator, device=device)
         obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, network_inputs= extract_and_make_tensor(trajectories, device, action_type)
 
         # In your training loop, right after extracting tensors
@@ -115,7 +115,8 @@ def run_policy_in_env(
         horizon: int,
         start_obs,
         network_input_creator,
-        prev_network_input=None):
+        prev_network_input=None,
+        device="cpu"):
     trajectories = {
             "obs": [],
             "reward": [],
@@ -151,7 +152,7 @@ def run_policy_in_env(
         # Previous done
         prev_dones = torch.ones(batch_size, 1)  # episode start signal
         
-        network_input = network_input_creator(start_obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=None)
+        network_input = network_input_creator(start_obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=device)
         trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
     else:
         network_input = prev_network_input
@@ -173,7 +174,7 @@ def run_policy_in_env(
             next_obs, rewards, terminated, truncated, info = env.step(actions)
 
             # Construct network input for next iteration
-            network_input = network_input_creator(next_obs, actions, rewards, terminated | truncated, action_type, num_actions, device=None)
+            network_input = network_input_creator(next_obs, actions, rewards, terminated | truncated, action_type, num_actions, device=device)
 
             # Store trajectory information
             trajectories["obs"].append(obs)
@@ -191,6 +192,7 @@ def run_policy_in_env(
             # Track running rewards properly to handle early terminating environments
             current_rewards += rewards  # shape: [batch_size]
             done_flags = terminated | truncated
+
             if is_vectorized:
                 for e in range(batch_size):
                     if done_flags[e]:
@@ -217,6 +219,9 @@ def run_policy_in_env(
             prev_rewards = rewards
             prev_dones = terminated | truncated
 
+    for e in range(batch_size):
+        if current_rewards[e] > 0:  # Episode was still running
+            overall_rewards.append(current_rewards[e])
 
     terminated_arr = np.stack(trajectories["terminated"])  # [T, N] or [T, N, 1]
     if terminated_arr.ndim == 3:
@@ -284,7 +289,7 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
     terminateds = terminateds.squeeze(-1)
 
     for t in reversed(range(T)):
-        mask = 1.0 - terminateds[:, t].float()    
+        mask = 1.0 - dones[:, t].float()    
         delta = rewards[:, t] + gamma * next_values[:, t] - values[:, t]  # [N]
         gae = delta + gamma * gae_lambda * mask * gae  # [N]
         advantages[:, t] = gae             # assign [N] to [N, T] column
@@ -293,6 +298,11 @@ def compute_advantages_and_returns(value_network, rewards, terminateds, truncate
     
     returns = returns.detach().unsqueeze(-1)
     advantages = advantages.detach().unsqueeze(-1)
+
+    print(
+        returns.mean(), returns.std(),
+        values.mean(), values.std()
+    )
 
     return advantages, returns
 
@@ -313,8 +323,13 @@ def PPO_update_networks(
         mini_batch_size: int,
         entropy_coeff: float,
         gradient_max_norm: float,
-        tbptt_chunk_size: int = 100
+        tbptt_chunk_size: int = 100,
+        value_clip_epsilon: float = None,
         ):
+    
+    # Set value clipping epsilon (default to same as policy clipping)
+    if value_clip_epsilon is None:
+        value_clip_epsilon = 0.01
     
     # Normalise globally
     advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8) 
@@ -340,7 +355,8 @@ def PPO_update_networks(
             actions = actions.reshape(N*T)
         old_log_probs = old_log_probs.reshape(N*T)
         advantages = advantages.reshape(N*T)  
-        returns = returns.reshape(N*T)           
+        returns = returns.reshape(N*T)   
+        #old_values = old_values.reshape(N*T)  # NEW: Reshape old_values too        
         num_samples = N*T
         total_timesteps = N*T
         tbptt_chunk_size = total_timesteps
@@ -350,6 +366,7 @@ def PPO_update_networks(
 
     advantages = advantages.detach()
     old_log_probs = old_log_probs.detach()
+    #old_values = old_values.detach()  # NEW: Detach old_values
 
 
     policy_ratios = []
@@ -376,6 +393,7 @@ def PPO_update_networks(
             old_log_probs_batch = old_log_probs[envs_batch_idx]
             returns_batch = returns[envs_batch_idx]
             advantages_batch = advantages[envs_batch_idx]
+            #old_values_batch = old_values[envs_batch_idx]  # NEW: Batch old_values
 
             if (old_log_probs_batch.ndim == 3):
                 old_log_probs_batch = old_log_probs_batch.squeeze(-1)
@@ -403,6 +421,7 @@ def PPO_update_networks(
                     old_log_probs_chunk = old_log_probs_batch[:, t_start:t_end]
                     returns_chunk = returns_batch[:, t_start:t_end, :]
                     advantages_chunk = advantages_batch[:, t_start:t_end]
+                    #old_values_chunk = old_values_batch[:, t_start:t_end, :]  # NEW: Chunk old_values
 
                     # Detach hidden states to truncate gradients
                     policy.detach_hidden_state()
@@ -415,6 +434,7 @@ def PPO_update_networks(
                     old_log_probs_chunk = old_log_probs_batch
                     returns_chunk = returns_batch
                     advantages_chunk = advantages_batch
+                    #old_values_chunk = old_values_batch  # NEW: Use old_values
 
                 # -- For the policy --
 
@@ -460,8 +480,30 @@ def PPO_update_networks(
                 if returns_chunk.ndim == 2 and returns_chunk.shape[0] == 1:
                    returns_chunk = returns_chunk.squeeze(0)  # shape -> (T)
 
+                # NEW: Handle old_values_chunk shape matching
+                #if old_values_chunk.ndim == 3 and old_values_chunk.shape[-1] == 1:
+                #    old_values_chunk = old_values_chunk.squeeze(-1)  # shape -> (N, T)
+                #if old_values_chunk.ndim == 2 and old_values_chunk.shape[0] == 1:
+                #    old_values_chunk = old_values_chunk.squeeze(0)  # shape -> (T)
+
                 assert value_preds.shape == returns_chunk.shape, f"Shape mismatch: value_preds {value_preds.shape}, returns_chunk {returns_chunk.shape}"
 
+                # NEW: VALUE CLIPPING IMPLEMENTATION
+                # Clip the value predictions to prevent large updates
+                #value_pred_clipped = old_values_chunk + torch.clamp(
+                #    value_preds - old_values_chunk,
+                #    -value_clip_epsilon,
+                #    value_clip_epsilon
+                #)
+                
+                # Compute both clipped and unclipped losses
+                #value_loss_unclipped = (value_preds - returns_chunk).pow(2)
+                #value_loss_clipped = (value_pred_clipped - returns_chunk).pow(2)
+                
+                # Take the maximum (pessimistic bound) - this is the PPO way
+                #value_loss = 0.5 * torch.max(value_loss_unclipped, value_loss_clipped).mean()
+
+                # No value clipping
                 value_loss = value_loss_function(value_preds, returns_chunk)
                 value_optimizer.zero_grad()
                 value_loss.backward()
@@ -475,14 +517,14 @@ def PPO_update_networks(
                 kl_div = (old_log_probs_chunk - new_log_probs_chunk).mean().item()
                 kl_divs.append(kl_div)
                 # EARLY STOPPING
-                if len(kl_divs) > 0 and np.mean(kl_divs) > 0.015:  # target_kl threshold
-                    print(f"Early stop at epoch {epoch} due to KL={np.mean(kl_divs):.4f}")
-                    return {
-                        "Policy Loss": np.mean(policy_losses) if policy_losses else 0,
-                        "Value Loss": np.mean(value_losses) if value_losses else 0,
-                        "Entropy": np.mean(entropy_losses) if entropy_losses else 0,
-                        "Approx KL Divergence": np.mean(kl_divs)
-                    }
+                #if len(kl_divs) > 0 and np.mean(kl_divs) > 0.015:  # target_kl threshold
+                #    print(f"Early stop at epoch {epoch} due to KL={np.mean(kl_divs):.4f}")
+                #    return {
+                #        "Policy Loss": np.mean(policy_losses) if policy_losses else 0,
+                #        "Value Loss": np.mean(value_losses) if value_losses else 0,
+                #        "Entropy": np.mean(entropy_losses) if entropy_losses else 0,
+                #        "Approx KL Divergence": np.mean(kl_divs)
+                #    }
                 policy_ratios.append(ratios.mean().item())
                 entropy_losses.append(entropy_loss.item())
                 policy_losses.append(policy_loss.item())

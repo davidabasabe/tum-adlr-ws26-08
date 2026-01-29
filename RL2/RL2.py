@@ -28,6 +28,7 @@ def RL2_training_loop(
         value_optimizer_args={},
         device =torch.device("cuda" if torch.cuda.is_available() else "cpu"),
         use_wandb: bool = False,
+        tbptt_chunk_size: int = 100
         #wandb_config: dict = None,
         # save_best: bool = True
         
@@ -75,6 +76,9 @@ def RL2_training_loop(
         tr_episode_metrics = []
         prev_network_input = None
 
+        # For debugging purposes
+        policy_hidden_states = []
+
         for episode in range(episodes_per_trial):
                 
                 obs, info = current_env.reset()
@@ -110,11 +114,21 @@ def RL2_training_loop(
                     })
                     wandb.log(episode_log)
                     global_episode += 1
+
+                policy_hidden_states.append(policy.get_hidden_state().clone())
+                print(f"Episode {episode + 1} initial obs sample: {ep_obs[0][:5]}")
+
+        for i in range(len(policy_hidden_states) - 1):
+            diff = (policy_hidden_states[i] - policy_hidden_states[i + 1]).abs().mean()
+            print(f"Hidden state changed by: {diff:.4f} between eps {i + 1} and {i + 2}")
                 
                 # The objective under this formulation is to maximize the expected total discounted reward accumulated during a trial rather than a single episode
 
         #tr_obs, tr_actions, tr_rewards, tr_next_obs, tr_terminateds, tr_truncateds, tr_infos, tr_old_log_probs,  tr_network_inputs = process_tr_trajectory(tr_trajectory_list, device, action_type)
         # concatenate over time dimension
+        print(f"\nTrial {trial}, Episode rewards by episode number:")
+        for ep_idx, metrics in enumerate(tr_episode_metrics):
+            print(f"  Episode {ep_idx+1}: Mean={metrics['Mean Rewards']:.2f}, Max={metrics['Max Rewards']:.2f}")
 
         # Metrics per trial
         tr_mean_rewards = [m["Mean Rewards"] for m in tr_episode_metrics]
@@ -144,12 +158,15 @@ def RL2_training_loop(
         assert T == expected_T, f"T={T}, expected {expected_T}"
         print(F"| extracting trial trajectory into trial_xyz's worked")
 
-        tr_advantages, tr_returns = compute_advantages_and_returns(
-            value_network,tr_rewards,tr_terminateds, tr_truncateds, gamma, gae_lambda, tr_network_inputs, device)
+        tr_advantages, tr_returns = rl2_compute_advantages_and_returns(
+            value_network, tr_rewards, gamma, gae_lambda, tr_network_inputs, device
+            )
         print("| computing advantages and returns worked")
         
-        training_metrics = PPO_update_networks(policy, value_network, policy_optimizer, value_optimizer, num_epochs, tr_network_inputs, tr_actions, tr_old_log_probs, tr_advantages,
-                            tr_returns, True, action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm)
+        training_metrics = PPO_update_networks(
+            policy, value_network, policy_optimizer, value_optimizer, num_epochs, tr_network_inputs, tr_actions, tr_old_log_probs, tr_advantages,
+            tr_returns, True, action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm, tbptt_chunk_size=tbptt_chunk_size
+            )
         
         overall_metrics = trial_metrics | training_metrics
 
@@ -175,6 +192,70 @@ def RL2_training_loop(
             # Combine and log
             combined_log = {**trial_log, **training_log}
             wandb.log(combined_log)
+
+def rl2_compute_advantages_and_returns(value_network, rewards, gamma, gae_lambda, network_inputs, device):
+    
+    '''
+    Special implementation of GAE computation: dones and terminateds should not be used to mask the GAE computation as we
+    are looking to maximise discounted rewards over an entire trial, and masking the terminateds/dones between episodes can break
+    the inter-episode learning. Only the advantages and next values at the final timestep of the entire trial have to be zeroed out
+    as a signal that the trial has ended. Implemented according to Lucas Lingle's PyTorch RL² implementation.
+    '''
+
+    N, T, _ = rewards.shape
+
+    # Reset hidden state if value network is recurrent
+    if hasattr(value_network, "reset_hidden_state"):
+        value_network.reset_hidden_state(batch_size=N, device=device)
+
+    with torch.no_grad():
+
+        # Values from all T + 1 steps 
+        all_values = value_network(network_inputs)
+
+        if all_values.ndim == 1: #assumption: (T)
+            all_values = all_values.unsqueeze(0)   # -> (1, T) 
+        elif all_values.ndim == 3:# Assumption: (N, T, 1)
+            all_values = all_values.squeeze(-1) # -> (N, T) -> Values are always scalar
+
+        # Current values from T steps
+        values = all_values[:, :T]
+
+        # Next values from T timesteps
+        next_values = all_values[:, 1:]
+
+    print(f"Values - min: {values.min():.2f}, max: {values.max():.2f}, mean: {values.mean():.2f}")
+    print(f"Next values - min: {next_values.min():.2f}, max: {next_values.max():.2f}")
+    print(f"Rewards - min: {rewards.min():.2f}, max: {rewards.max():.2f}, mean: {rewards.mean():.2f}")
+
+    advantages = torch.zeros_like(values, device=device)
+    gae = torch.zeros(N, device=device)   # scalar per environment
+    rewards = rewards.squeeze(-1)        # [N, T] if it was [N, T, 1]
+
+    # Zero-out the final step of the trial to signal trial end, but not anything in between episodes
+    next_values[:, -1] = 0.0
+
+    for t in reversed(range(T)):   
+        delta = rewards[:, t] + gamma * next_values[:, t] - values[:, t]  # [N]
+
+        # Zero-out GAE computation for last trial episode to signal trial end
+        if t == T-1:
+            gae = torch.zeros_like(gae, device=device)
+
+        gae = delta + gamma * gae_lambda * gae  # [N]
+        advantages[:, t] = gae             # assign [N] to [N, T] column
+    
+    returns = advantages + values
+    
+    returns = returns.detach().unsqueeze(-1)
+    advantages = advantages.detach().unsqueeze(-1)
+
+    print(
+        returns.mean(), returns.std(),
+        values.mean(), values.std()
+    )
+
+    return advantages, returns
 
 
 def RL2_policy_input_creator(next_obs, prev_action, prev_reward, prev_done, action_type, num_actions, device="cpu"):

@@ -36,13 +36,14 @@ val_num_layers = 2
 # RL² hyperparameters
 gamma = 0.99
 gae_lambda = 0.95
-horizon = 500  # MetaWorld episodes are typically 500 steps
+horizon = 300  # MetaWorld episodes are typically 500 steps
 iterations = 400
 clip_epsilon = 0.2
-entropy_coeff = 0.005
+entropy_coeff = 0.05
 gradient_max_norm = 0.5
-trials = 1500  # Number of different tasks to sample
+trials = 300  # Number of different tasks to sample
 episodes_per_trial = 5  # Episodes per task (adaptation opportunity)
+tbptt_chunk_size = 400 # at least two episodes batched together
 
 # Optimizer arguments
 policy_optimizer_args = {
@@ -52,15 +53,15 @@ policy_optimizer_args = {
 }
 
 value_optimizer_args = {
-    "lr": 2e-4,
+    "lr": 1e-3,
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
-num_epochs = 3
+num_epochs = 8
 mini_batch_size = 5
 
-n_envs = 20  # Parallel environments per task
+n_envs = 50  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
@@ -168,10 +169,10 @@ if use_wandb:
             "gamma": gamma,
             "gae_lambda": gae_lambda,
             "horizon": horizon,
-            "iterations": iterations,
             "n_envs": n_envs,
             "trials": trials,
             "episodes_per_trial": episodes_per_trial,
+            "Truncated BP through time chunk size": tbptt_chunk_size,
             
             # Optimizer parameters
             "learning_rate": policy_optimizer_args["lr"],
@@ -232,7 +233,8 @@ try:
         policy_optimizer_args,
         value_optimizer_args, 
         device, 
-        use_wandb=use_wandb
+        use_wandb=use_wandb,
+        tbptt_chunk_size=tbptt_chunk_size
     )
             
 except KeyboardInterrupt:

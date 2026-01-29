@@ -67,12 +67,17 @@ class FeedForwardValueNetwork(BaseValueNetwork):
     
 class GRUValueNetwork(BaseValueNetwork):
 
-    def __init__(self, gru_net):
+    def __init__(self, gru_net, use_layer_norm=True):
         super().__init__()
 
         # Build hidden network
         self.gru_net = gru_net
         gru_out_size = self.gru_net.hidden_size
+
+        # Add Layer Normalization
+        self.use_layer_norm = use_layer_norm
+        if self.use_layer_norm:
+            self.layer_norm = nn.LayerNorm(gru_out_size)
 
         self.value_head = nn.Linear(gru_out_size, 1)
         self.hidden_state = None
@@ -110,6 +115,10 @@ class GRUValueNetwork(BaseValueNetwork):
 
         # Pass through GRU
         out, self.hidden_state = self.gru_net(obs, self.hidden_state)  # out: (N, T, hidden_size)
+
+        # Apply Layer Normalization
+        if self.use_layer_norm:
+            out = self.layer_norm(out)  # Normalize along the hidden_size dimension
 
         # FC layer handles GRU output
         value = self.value_head(out)

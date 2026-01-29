@@ -258,7 +258,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
 
     def __init__(self,
                  action_space: gym.spaces,
-                 gru_net
+                 gru_net,
+                 use_layer_norm=True
     ):
         super().__init__(
             action_space=action_space,
@@ -266,6 +267,11 @@ class GRUPolicyNetwork(BasePolicyNetwork):
 
         self.gru_net = gru_net
         gru_out_features = self.gru_net.hidden_size
+
+        # Add Layer Normalization
+        self.use_layer_norm = use_layer_norm
+        if self.use_layer_norm:
+            self.layer_norm = nn.LayerNorm(gru_out_features)
 
         # Output layer
         if self.action_type == "continuous":
@@ -298,9 +304,9 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         # Pass through GRU
         out, self.hidden_state = self.gru_net(obs, self.hidden_state)  # out: (N, T, H)
 
-        # Take last timestep hidden state
-        #last_out = out[:, -1, :]  # (N, H) In GRU, the last hidden state is the output of the network 
-        #-> no differentiation between h and output
+        # Apply Layer Normalization
+        if self.use_layer_norm:
+            out = self.layer_norm(out)  # Normalize along the hidden_size dimension
 
         # Compute action outputs
         if self.action_type == "continuous":
