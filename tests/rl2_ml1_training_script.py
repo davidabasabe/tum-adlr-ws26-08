@@ -53,7 +53,7 @@ policy_optimizer_args = {
 }
 
 value_optimizer_args = {
-    "lr": 1e-3,
+    "lr": 3e-4,
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
