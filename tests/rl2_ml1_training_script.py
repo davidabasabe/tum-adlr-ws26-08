@@ -43,7 +43,7 @@ entropy_coeff = 0.05
 gradient_max_norm = 0.5
 trials = 300  # Number of different tasks to sample
 episodes_per_trial = 5  # Episodes per task (adaptation opportunity)
-tbptt_chunk_size = 400 # at least two episodes batched together
+tbptt_chunk_size = episodes_per_trial * horizon # Process entire trials together, do not cut them with tbptt (?)
 
 # Optimizer arguments
 policy_optimizer_args = {
@@ -61,7 +61,7 @@ value_optimizer_args = {
 num_epochs = 8
 mini_batch_size = 5
 
-n_envs = 50  # Parallel environments per task
+n_envs = 20  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3

@@ -80,6 +80,7 @@ policy_gru = nn.GRU(
 policy_network = GRUPolicyNetwork(
     action_space=act_space,
     gru_net=policy_gru,
+    use_layer_norm=True
 )
 
 print("GRU Policy Network initialized")
@@ -89,7 +90,7 @@ print("GRU Policy Network initialized")
 #######################################
 
 # Update this path to your trained RL² model
-model_path = "models/metaworld_rl2_ml1_vm_first/metaworld_pick-place-v3_rl2_policy.pth"
+model_path = "models/metaworld_rl2_2026-01-30_04-58-10/metaworld_pick-place-v3_rl2_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))

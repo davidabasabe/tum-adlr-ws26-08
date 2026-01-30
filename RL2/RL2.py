@@ -162,6 +162,11 @@ def RL2_training_loop(
             value_network, tr_rewards, gamma, gae_lambda, tr_network_inputs, device
             )
         print("| computing advantages and returns worked")
+
+        #if trial % 20 == 0:  # every L Trials
+        #    video_env = MDP_sampler.make_single_for_video()
+        #    MDP_sampler.record_one_episode(video_env, policy, device)
+        #    video_env.close()
         
         training_metrics = PPO_update_networks(
             policy, value_network, policy_optimizer, value_optimizer, num_epochs, tr_network_inputs, tr_actions, tr_old_log_probs, tr_advantages,
