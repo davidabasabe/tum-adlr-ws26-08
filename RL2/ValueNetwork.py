@@ -79,7 +79,22 @@ class GRUValueNetwork(BaseValueNetwork):
         if self.use_layer_norm:
             self.layer_norm = nn.LayerNorm(gru_out_size)
 
-        self.value_head = nn.Linear(gru_out_size, 1)
+        #initializing parameters of rnn (Octavio)
+        for name, param in self.gru_net.named_parameters():
+            if "bias" in name:
+                nn.init.constant_(param, 0)
+            elif "weight" in name:
+                nn.init.orthogonal_(param, 1.0)
+
+        
+        # self.value_head = nn.Linear(gru_out_size, 1) for simple envs like lunar lander
+
+        self.value_head = nn.Sequential( # Following Octavio's implementation for Metaworld
+                    self.layer_init(nn.Linear(gru_out_size, 512)),
+                    nn.Tanh(),
+                    self.layer_init(nn.Linear(512, 1), std=1.0),
+                )
+
         self.hidden_state = None
 
     def set_hidden_state(self, hidden_state):
@@ -151,6 +166,11 @@ class GRUValueNetwork(BaseValueNetwork):
         """Detach hidden state from computation graph for truncated BPTT"""
         if self.hidden_state is not None:
             self.hidden_state = self.hidden_state.detach()
+
+    def layer_init(self, layer, std=np.sqrt(2), bias_const=0.0): # Octavio Pappalardo
+        torch.nn.init.orthogonal_(layer.weight, std)
+        torch.nn.init.constant_(layer.bias, bias_const)
+        return layer
 
 
         

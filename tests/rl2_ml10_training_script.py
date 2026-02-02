@@ -31,37 +31,37 @@ hidden_size = 256
 num_layers = 2
 
 # RL² hyperparameters
-gamma = 0.99
+gamma = 0.995
 gae_lambda = 0.95
 horizon = 500  # MetaWorld episodes are typically 500 steps
 iterations = 250
 clip_epsilon = 0.2
 entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 2500  # Number of different tasks to sample
-episodes_per_trial = 5  # Episodes per task (adaptation opportunity)
+trials = 200  # Number of different Rollouts to collect for updates
+episodes_per_trial = 9  # Episodes per task (adaptation opportunity)
 
 # Optimizer arguments
 policy_optimizer_args = {
-    "lr": 3e-4,
+    "lr": 5e-4,
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
 value_optimizer_args = {
-    "lr": 3e-4,
+    "lr": 5e-4,
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
-num_epochs = 3
-mini_batch_size = 5
+num_epochs = 10
+mini_batch_size = 15
 
-n_envs = 15  # Parallel environments per task
+n_envs = 30  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
-eval_episodes_per_trial = 7
+eval_episodes_per_trial = 9
 evaluate_inside_distribution = False  # Set to False to test on held-out test tasks
 
 ####################################################

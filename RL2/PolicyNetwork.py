@@ -273,12 +273,48 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         if self.use_layer_norm:
             self.layer_norm = nn.LayerNorm(gru_out_features)
 
+        for name, param in self.gru_net.named_parameters():
+            if "bias" in name:
+                nn.init.constant_(param, 0)
+            elif "weight" in name:
+                nn.init.orthogonal_(param, 1.0)
+
+        #self.encoder_num_hidden = 128 # Octavio
+#
+        ## Initialise embedding layers (Octavio) -> each layer needs to receive an input augmented with prev rewards and prev dones
+        #self.first_input_encoder = nn.Sequential(
+        #    self.layer_init(nn.Linear(self.gru_net.input_size, self.encoder_num_hidden - 2)),
+        #    nn.ReLU()
+        #)
+        #
+        #self.second_input_encoder = nn.Sequential(
+        #    self.layer_init(nn.Linear(self.encoder_num_hidden, self.gru_net.input_size - 2)),
+        #    nn.ReLU()
+        #)
+
         # Output layer
         if self.action_type == "continuous":
-            self.action_mean = nn.Linear(gru_out_features, self.action_dimension)
+            # self.action_mean = nn.Linear(gru_out_features, self.action_dimension) For simple envs like lunar lander
+
+            self.action_mean = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
+                self.layer_init(nn.Linear(gru_out_features, 128)),
+                nn.Tanh(),
+                self.layer_init(nn.Linear(128, 128)),
+                nn.Tanh(),
+                self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
+            )
+            
             self.log_std = nn.Parameter(torch.zeros(self.action_dimension))
         else:
-            self.action_logits = nn.Linear(gru_out_features, self.action_dimension)
+            # self.action_logits = nn.Linear(gru_out_features, self.action_dimension) Simple envs
+
+            self.action_logits = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
+                self.layer_init(nn.Linear(gru_out_features, 128)),
+                nn.Tanh(),
+                self.layer_init(nn.Linear(128, 128)),
+                nn.Tanh(),
+                self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
+            )
 
         self.hidden_state = None
 
@@ -492,3 +528,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         """Detach hidden state from computation graph for truncated BPTT"""
         if self.hidden_state is not None:
             self.hidden_state = self.hidden_state.detach()
+
+    def layer_init(self, layer, std=np.sqrt(2), bias_const=0.0):
+        torch.nn.init.orthogonal_(layer.weight, std)
+        torch.nn.init.constant_(layer.bias, bias_const)
+        return layer

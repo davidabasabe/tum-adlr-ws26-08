@@ -34,34 +34,34 @@ val_hidden_size = 256
 val_num_layers = 2
 
 # RL² hyperparameters
-gamma = 0.99
-gae_lambda = 0.95
-horizon = 300  # MetaWorld episodes are typically 500 steps
+gamma = 0.995
+gae_lambda = 0.95 # According to Octavio Pappalardo's implementation
+horizon = 500  # MetaWorld episodes are typically 500 steps
 iterations = 400
 clip_epsilon = 0.2
-entropy_coeff = 0.05
+entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 300  # Number of different tasks to sample
-episodes_per_trial = 5  # Episodes per task (adaptation opportunity)
-tbptt_chunk_size = episodes_per_trial * horizon # Process entire trials together, do not cut them with tbptt (?)
+trials = 2000  # Number of different tasks to sample (Octavio's does 5000 for ML10)
+episodes_per_trial = 9  # Episodes per task (adaptation opportunity) -> Octavio's does practically 9 eps
+tbptt_chunk_size = 400 
 
 # Optimizer arguments
 policy_optimizer_args = {
-    "lr": 3e-4,
+    "lr": 5e-4, # Octavio
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
 value_optimizer_args = {
-    "lr": 3e-4,
+    "lr": 5e-4, # Octavio
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
-num_epochs = 8
-mini_batch_size = 5
+num_epochs = 10
+mini_batch_size = 30 # Octavio's
 
-n_envs = 20  # Parallel environments per task
+n_envs = 30  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
@@ -159,7 +159,7 @@ print("GRU Value Network initialized")
 ##         W&B CONFIGURATION         ##
 #######################################
 
-use_wandb = True
+use_wandb = False
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",

@@ -503,8 +503,8 @@ def PPO_update_networks(
                 # Take the maximum (pessimistic bound) - this is the PPO way
                 #value_loss = 0.5 * torch.max(value_loss_unclipped, value_loss_clipped).mean()
 
-                # No value clipping
-                value_loss = value_loss_function(value_preds, returns_chunk)
+                # Trying out taking the mean of the value loss (???)
+                value_loss = 0.5 * value_loss_function(value_preds, returns_chunk) # Added this according to Octavio Pappalardo's implementation
                 value_optimizer.zero_grad()
                 value_loss.backward()
                 torch.nn.utils.clip_grad_norm_(
