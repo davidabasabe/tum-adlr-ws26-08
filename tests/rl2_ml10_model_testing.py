@@ -104,7 +104,7 @@ print("\nGRU Policy Network initialized")
 #######################################
 
 # Update this path to your trained RL² model
-model_path = "models/metaworld_rl2_ml10_first_vm/metaworld_ml10_rl2_policy.pth"
+model_path = "models/metaworld_rl2_ml10_best_maybe/metaworld_ml10_rl2_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))
@@ -118,9 +118,9 @@ print(f"Loaded RL² model from: {model_path}")
 #######################################
 
 eval_trials = 10  # More trials since we have 10 different task types
-eval_episodes_per_trial = 5
-horizon = 500
-evaluate_inside_distribution = True  # Set to False to test on held-out test tasks
+eval_episodes_per_trial = 9
+horizon = 300
+evaluate_inside_distribution = False  # Set to False to test on held-out test tasks
 render_visualization = True  # Set to False for faster evaluation without rendering
 evaluate_specific_tasks = None  # Set to list of task names to evaluate only specific tasks, e.g., ['pick-place-v2', 'push-v2']
 

@@ -90,7 +90,7 @@ print("GRU Policy Network initialized")
 #######################################
 
 # Update this path to your trained RL² model
-model_path = "models/metaworld_rl2_2026-02-02_21-56-34/metaworld_pick-place-v3_rl2_policy.pth"
+model_path = "models/metaworld_rl2_ml1_first_somewhat_success/metaworld_pick-place-v3_rl2_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))
