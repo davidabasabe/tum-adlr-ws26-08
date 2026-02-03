@@ -83,25 +83,25 @@ gae_lambda = 0.95 # Think of long term reward assignment
 horizon = 500  # MetaWorld episodes are typically 500 steps
 iterations = 400
 clip_epsilon = 0.2
-entropy_coeff = 0.01
+entropy_coeff = 0.005
 gradient_max_norm = 0.5
-tbptt_chunk_size = 100
+tbptt_chunk_size = 400
 
 # Optimizer arguments
 policy_optimizer_args = {
-    "lr": 3e-4,
+    "lr": 5e-4,
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
 value_optimizer_args = {
-    "lr": 3e-4,
+    "lr": 5e-4,
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
-num_epochs = 5
-mini_batch_size = 10 # Batches are done per n envs, so 5 means 5 parallel envs are processed at the same time
+num_epochs = 10
+mini_batch_size = 25 # Batches are done per n envs, so 5 means 5 parallel envs are processed at the same time
 
 #######################################
 ##         NETWORK CREATION          ##

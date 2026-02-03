@@ -234,7 +234,8 @@ try:
         value_optimizer_args, 
         device, 
         use_wandb=use_wandb,
-        tbptt_chunk_size=tbptt_chunk_size
+        tbptt_chunk_size=tbptt_chunk_size,
+        track_successes=True
     )
             
 except KeyboardInterrupt:
