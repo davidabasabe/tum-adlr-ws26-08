@@ -122,7 +122,6 @@ def RL2_training_loop(
                         "episode/episode_in_trial": episode,
                     }
                     if track_successes:
-                        # Wrap the key-value pair in curly braces to make it a dictionary
                         episode_log.update({
                             "episode/percentage_of_successful_envs": ep_success_percentage
                         })
@@ -175,9 +174,9 @@ def RL2_training_loop(
         print(F"| extracting trial trajectory into trial_xyz's worked")
 
         # Normalise rewards per task (specific to RL² for ML10, ML45 - may need running normalisation in the future)
-        env_means = tr_rewards.mean(axis=1, keepdims=True) # as rewards are (N, T, 1), calculates mean across T per N -> (N, 1, 1)
-        rewards_target_mean = 0.1 # Every single task should have a similar scale of rewards around a set mean (value comes from Octavio)
-        tr_rewards = (tr_rewards / (env_means + 1e-8)) * rewards_target_mean
+        # env_means = tr_rewards.mean(axis=1, keepdims=True) # as rewards are (N, T, 1), calculates mean across T per N -> (N, 1, 1)
+        # rewards_target_mean = 0.1 # Every single task should have a similar scale of rewards around a set mean (value comes from Octavio)
+        # tr_rewards = (tr_rewards / (env_means + 1e-8)) * rewards_target_mean
 
 
         tr_advantages, tr_returns = rl2_compute_advantages_and_returns(
