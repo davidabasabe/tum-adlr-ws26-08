@@ -28,7 +28,8 @@ def RL2_training_loop(
         value_optimizer_args={},
         device =torch.device("cuda" if torch.cuda.is_available() else "cpu"),
         use_wandb: bool = False,
-        tbptt_chunk_size: int = 100
+        tbptt_chunk_size: int = 100,
+        track_successes: bool = False #indicates whether the environment contains a success flag in info and whether we should track it.
         #wandb_config: dict = None,
         # save_best: bool = True
         
@@ -85,7 +86,16 @@ def RL2_training_loop(
                 obs, info = current_env.reset()
                 episode_trajectory, ep_obs_metrics = run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator, prev_network_input=prev_network_input)
                 ep_obs, ep_actions, ep_rewards, ep_next_obs, ep_terminateds, ep_truncateds, ep_infos, ep_old_log_probs, ep_network_inputs = extract_and_make_tensor(episode_trajectory,device, action_type)
-                
+                # Track successes
+                if track_successes:
+                    envs_ever_succeeded = np.zeros(batch_size, dtype=bool) #Initialize to 'no env ever succeeded'
+                    first_success_timestep = np.full(batch_size, -1, dtype=int) # -1 means "never"
+                    for t, info_step in enumerate(ep_infos):
+                        if 'success' in info_step:
+                            success_mask = np.array(info_step['success']).astype(bool)
+                            newly_successful = success_mask & ~env_ever_succeeded
+                            first_success_timestep[newly_successful] = t
+                            env_ever_succeeded |= success_mask
                 tr_obs.append(ep_obs)
                 tr_actions.append(ep_actions)
                 tr_rewards.append(ep_rewards)
