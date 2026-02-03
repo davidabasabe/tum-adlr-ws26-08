@@ -25,10 +25,12 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 #######################################
 
 # Sample a single task from MetaWorld ML1
-ml1 = metaworld.ML1('pick-place-v3')  
+ml1 = metaworld.ML1('pick-place-v2')  
+#ml1 = metaworld.ML1('pick-place-v3')
 
 # Get the task and environment class
-task_name = 'pick-place-v3'
+#task_name = 'pick-place-v3'
+task_name = 'pick-place-v2'
 env_cls = ml1.train_classes[task_name]
 train_tasks = [task for task in ml1.train_tasks]
 selected_task = train_tasks[0]  # Select first task
@@ -37,7 +39,7 @@ print(f"Training on task: {task_name}")
 print(f"Task: {selected_task}")
 
 # Create vectorized environments with the same task
-n_envs = 100
+n_envs = 10 #100
 
 def make_env():
     """Factory function to create a MetaWorld environment"""
