@@ -93,9 +93,10 @@ def RL2_training_loop(
                     for t, info_step in enumerate(ep_infos):
                         if 'success' in info_step:
                             success_mask = np.array(info_step['success']).astype(bool)
-                            newly_successful = success_mask & ~env_ever_succeeded
+                            newly_successful = success_mask & ~envs_ever_succeeded
                             first_success_timestep[newly_successful] = t
-                            env_ever_succeeded |= success_mask
+                            envs_ever_succeeded |= success_mask
+                    ep_success_percentage = envs_ever_succeeded.mean() * 100
                 tr_obs.append(ep_obs)
                 tr_actions.append(ep_actions)
                 tr_rewards.append(ep_rewards)
@@ -120,6 +121,11 @@ def RL2_training_loop(
                         "episode/trial_number": trial,
                         "episode/episode_in_trial": episode,
                     }
+                    if track_successes:
+                        # Wrap the key-value pair in curly braces to make it a dictionary
+                        episode_log.update({
+                            "episode/percentage_of_successful_envs": ep_success_percentage
+                        })
                     episode_log.update({
                         f"episode/{key}": value for key, value in ep_obs_metrics.items()
                     })
