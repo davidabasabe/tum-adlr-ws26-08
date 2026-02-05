@@ -455,7 +455,11 @@ class GRUPolicyNetwork(BasePolicyNetwork):
                 self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
             )
             
-            self.log_std = nn.Parameter(torch.zeros(self.action_dimension))
+            self.log_std=nn.Sequential(
+                self.layer_init(nn.Linear(gru_out_features, 128)),
+                nn.Tanh(),
+                self.layer_init(nn.Linear(128, self.action_dimension), std=0.01) 
+                )
         else:
             # self.action_logits = nn.Linear(gru_out_features, self.action_dimension) Simple envs
 
@@ -500,7 +504,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         # Compute action outputs
         if self.action_type == "continuous":
             mean = self.action_mean(out)
-            std = torch.exp(self.log_std)
+            std = torch.exp(self.log_std(out))
             dist = Normal(mean, std)
         else:
             logits = self.action_logits(out)

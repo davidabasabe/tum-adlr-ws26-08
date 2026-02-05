@@ -89,7 +89,7 @@ def PPO_training_loop(
             print(f"Mean bonus for MI: {mi_bonus.mean()}")
 
         # In your training loop, right after extracting tensors
-        print(f"Policy std parameter: {policy.log_std.exp() if hasattr(policy, 'log_std') else 'N/A'}")
+        #print(f"Policy std parameter: {policy.log_std.exp() if hasattr(policy, 'log_std') else 'N/A'}")
         advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, gamma=gamma, gae_lambda=gae_lambda, network_inputs=network_inputs ,device=device)
         print(f"Advantages - min: {advantages.min():.2f}, max: {advantages.max():.2f}, mean: {advantages.mean():.2f}, std: {advantages.std():.2f}")
         print(f"Returns - min: {returns.min():.2f}, max: {returns.max():.2f}")
