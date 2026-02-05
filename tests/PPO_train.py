@@ -41,9 +41,11 @@ num_hidden = 256
 # Create policy network
 policy_hidden_one = nn.Linear(in_features, num_hidden)
 policy_relu = nn.ReLU()
+policy_dropout_one = nn.Dropout(p=0.5)
 policy_hidden_two = nn.Linear(num_hidden, num_hidden)
 policy_relu_two = nn.ReLU()
-policy_hidden_layers = [policy_hidden_one, policy_relu, policy_hidden_two, policy_relu_two]
+policy_dropout_two = nn.Dropout(p=0.5)
+policy_hidden_layers = [policy_hidden_one, policy_relu, policy_dropout_one, policy_hidden_two, policy_relu_two, policy_dropout_two]
 policy_hidden_network = nn.Sequential(*policy_hidden_layers)
 
 # NEW: Use FeedForwardPolicyNetwork
@@ -69,7 +71,7 @@ print("Value Network init worked")
 gamma = 0.99
 gae_lambda = 0.95
 horizon = 1000
-iterations = 30 #50
+iterations = 60 #50
 clip_epsilon = 0.2
 entropy_coeff = 0.02
 gradient_max_norm = 0.5
@@ -95,7 +97,7 @@ use_wandb = True
 if use_wandb:
     wandb.init(
         project="ppo-lunar-lander",
-        name="continuous-ppo-run",
+        name="mi-exploration-ppo-run",
         config={
             # Training hyperparameters
             "gamma": gamma,

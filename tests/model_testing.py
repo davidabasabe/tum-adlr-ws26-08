@@ -42,12 +42,14 @@ else:
 # Hyperparameters (must match training!)
 num_hidden = 256
 
-# Create policy network architecture
+# Create policy network
 policy_hidden_one = nn.Linear(in_features, num_hidden)
 policy_relu = nn.ReLU()
+policy_dropout_one = nn.Dropout(p=0.5)
 policy_hidden_two = nn.Linear(num_hidden, num_hidden)
 policy_relu_two = nn.ReLU()
-policy_hidden_layers = [policy_hidden_one, policy_relu, policy_hidden_two, policy_relu_two]
+policy_dropout_two = nn.Dropout(p=0.5)
+policy_hidden_layers = [policy_hidden_one, policy_relu, policy_dropout_one, policy_hidden_two, policy_relu_two, policy_dropout_two]
 policy_hidden_network = nn.Sequential(*policy_hidden_layers)
 
 # Create FeedForward policy network
@@ -74,7 +76,7 @@ def simple_network_input_creator(obs, prev_actions, prev_rewards, prev_dones,
 #######################################
 
 # Update this path to your trained model
-model_path = "models/fully_trained_lunar_lander/best_performance_policy.pth"
+model_path = "models/2026-02-04_11-46-17/new_ppo_structure_test_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))

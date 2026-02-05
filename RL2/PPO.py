@@ -75,6 +75,19 @@ def PPO_training_loop(
         trajectories, observation_metrics = run_policy_in_env(policy=policy, env=env, start_obs=obs, horizon=horizon, network_input_creator=network_input_creator)
         obs, actions, rewards, next_obs, terminateds, truncateds, infos, old_log_probs, network_inputs= extract_and_make_tensor(trajectories, device, action_type)
 
+        with torch.no_grad():
+            # Experiment with rewarding exploring states with higher mutual information
+            mi_reshaped = torch.from_numpy(np.stack(trajectories["mutual_information"], axis=1))
+
+            # Exp to ensure rewards are only positive, bounded by zero. No extra reward for exploring states with low MI
+            # but higher reward bonus for exploring states with higher MI, so where model uncertainty is high
+            mi_bonus = (torch.exp(mi_reshaped) * 0.1).unsqueeze(-1) 
+            mi_bonus = mi_bonus.to(device)
+        
+            rewards = rewards + mi_bonus
+
+            print(f"Mean bonus for MI: {mi_bonus.mean()}")
+
         # In your training loop, right after extracting tensors
         print(f"Policy std parameter: {policy.log_std.exp() if hasattr(policy, 'log_std') else 'N/A'}")
         advantages, returns = compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, gamma=gamma, gae_lambda=gae_lambda, network_inputs=network_inputs ,device=device)
@@ -126,7 +139,7 @@ def run_policy_in_env(
             "info": [],
             "log_prob": [],
             "network_inputs": [],
-        
+            "mutual_information": []
         }    
     is_vectorized = isinstance(env.unwrapped, gym.vector.VectorEnv) if hasattr(env, 'unwrapped') else False
     
@@ -163,14 +176,32 @@ def run_policy_in_env(
     # Initialise buffers for running rewards
     overall_rewards = []
     current_rewards = np.zeros(batch_size)
-    
+
+    # Track MI per episode
+    episode_mi_sums = np.zeros(batch_size)
+    episode_mi_counts = np.zeros(batch_size)
+    completed_episode_mi_means = []
+
     with torch.no_grad():
         obs = start_obs
-        
+
         for time_step in range(horizon):
 
             actions, log_probs = policy.sample_probabilistic_action(network_input)
             next_obs, rewards, terminated, truncated, info = env.step(actions)
+
+            # Get mutual information measurement to log
+            mi = policy.get_mutual_information(network_input, num_samples=10)
+
+            # Convert MI to numpy if it's a tensor
+            if isinstance(mi, torch.Tensor):
+                mi_np = mi.cpu().numpy()
+            else:
+                mi_np = mi if isinstance(mi, np.ndarray) else np.array([mi])
+
+            # Handle single vs vectorized env
+            if not is_vectorized:
+                mi_np = np.array([mi_np]) if mi_np.ndim == 0 else mi_np
 
             # Construct network input for next iteration
             network_input = network_input_creator(next_obs, actions, rewards, terminated | truncated, action_type, num_actions, device=None)
@@ -184,22 +215,39 @@ def run_policy_in_env(
             trajectories["truncated"].append(truncated)
             trajectories["info"].append(info)
             trajectories["log_prob"].append(log_probs)
+            trajectories["mutual_information"].append(mi_np)
 
-            # Network inputs is 1 element longer than the horizon to accomodate current and next inputs
-            trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
+            trajectories["network_inputs"].append(network_input)
+
+            # Track MI per episode
+            episode_mi_sums += mi_np
+            episode_mi_counts += 1
 
             # Track running rewards properly to handle early terminating environments
-            current_rewards += rewards  # shape: [batch_size]
+            current_rewards += rewards
             done_flags = terminated | truncated
             if is_vectorized:
                 for e in range(batch_size):
                     if done_flags[e]:
                         overall_rewards.append(current_rewards[e])
-                        current_rewards[e] = 0  # reset for next episode
+                        current_rewards[e] = 0
+
+                        # Track MI for completed episode
+                        if episode_mi_counts[e] > 0:
+                            episode_mean_mi = episode_mi_sums[e] / episode_mi_counts[e]
+                            completed_episode_mi_means.append(episode_mean_mi)
+                            episode_mi_sums[e] = 0
+                            episode_mi_counts[e] = 0
             else:
                 if done_flags:
                     overall_rewards.append(current_rewards[0])
                     current_rewards[0] = 0
+
+                    if episode_mi_counts[0] > 0:
+                        episode_mean_mi = episode_mi_sums[0] / episode_mi_counts[0]
+                        completed_episode_mi_means.append(episode_mean_mi)
+                        episode_mi_sums[0] = 0
+                        episode_mi_counts[0] = 0
 
             # Check for pre horizon end
             if is_vectorized:
@@ -218,11 +266,11 @@ def run_policy_in_env(
             prev_dones = terminated | truncated
 
 
-    terminated_arr = np.stack(trajectories["terminated"])  # [T, N] or [T, N, 1]
+    terminated_arr = np.stack(trajectories["terminated"])
     if terminated_arr.ndim == 3:
-        terminated_arr = terminated_arr.squeeze(-1)  # [T, N, 1] -> [T, N]
+        terminated_arr = terminated_arr.squeeze(-1)
 
-    num_terminated = terminated_arr.any(axis=0).sum()  # any along time, sum across envs
+    num_terminated = terminated_arr.any(axis=0).sum()
     print(f"Trajectories that terminated naturally: {num_terminated}/{batch_size}")
 
     # --- Logging observation metrics using per-episode returns ---
@@ -233,17 +281,26 @@ def run_policy_in_env(
         min_reward = rewards_array.min()
         std_reward = rewards_array.std()
     else:
-        # If no episode ended during this rollout
         mean_reward = max_reward = min_reward = std_reward = 0.0
+
+    # MI metrics - just per-episode mean
+    if len(completed_episode_mi_means) > 0:
+        mean_mi_per_episode = np.mean(completed_episode_mi_means)
+    else:
+        # Fallback if no episodes completed
+        mi_array = np.stack(trajectories["mutual_information"])
+        mean_mi_per_episode = mi_array.mean()
 
     observation_metrics = {
         "Mean Rewards": mean_reward,
         "Max Rewards": max_reward,
         "Min Rewards": min_reward,
-        "Std Rewards": std_reward
+        "Std Rewards": std_reward,
+        "Mean MI per Episode": mean_mi_per_episode,
     }
-    
+
     return trajectories, observation_metrics
+
 
 
 def compute_advantages_and_returns(value_network, rewards, terminateds, truncateds, gamma, gae_lambda, network_inputs, device):
@@ -344,6 +401,7 @@ def PPO_update_networks(
         num_samples = N*T
         total_timesteps = N*T
         tbptt_chunk_size = total_timesteps
+
     else:
         num_samples = N
         total_timesteps = T
@@ -434,6 +492,8 @@ def PPO_update_networks(
                 # -> The following must not be the case for discrete actions space, actions will be (N,T) there and not (N,T,_)
                 #assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {net_inputs_batch.ndim} actions batch {actions_batch.ndim}"
 
+                # TODO: Try out calculating mutual information and using it as an exploration reward
+
                 ratios = torch.exp(new_log_probs_chunk - old_log_probs_chunk)
                 unclippeds = ratios * advantages_chunk
                 clippeds = torch.clamp(ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * advantages_chunk
@@ -475,14 +535,14 @@ def PPO_update_networks(
                 kl_div = (old_log_probs_chunk - new_log_probs_chunk).mean().item()
                 kl_divs.append(kl_div)
                 # EARLY STOPPING
-                if len(kl_divs) > 0 and np.mean(kl_divs) > 0.015:  # target_kl threshold
-                    print(f"Early stop at epoch {epoch} due to KL={np.mean(kl_divs):.4f}")
-                    return {
-                        "Policy Loss": np.mean(policy_losses) if policy_losses else 0,
-                        "Value Loss": np.mean(value_losses) if value_losses else 0,
-                        "Entropy": np.mean(entropy_losses) if entropy_losses else 0,
-                        "Approx KL Divergence": np.mean(kl_divs)
-                    }
+                #if len(kl_divs) > 0 and np.mean(kl_divs) > 0.015:  # target_kl threshold
+                #    print(f"Early stop at epoch {epoch} due to KL={np.mean(kl_divs):.4f}")
+                #    return {
+                #        "Policy Loss": np.mean(policy_losses) if policy_losses else 0,
+                #        "Value Loss": np.mean(value_losses) if value_losses else 0,
+                #        "Entropy": np.mean(entropy_losses) if entropy_losses else 0,
+                #        "Approx KL Divergence": np.mean(kl_divs)
+                #    }
                 policy_ratios.append(ratios.mean().item())
                 entropy_losses.append(entropy_loss.item())
                 policy_losses.append(policy_loss.item())
