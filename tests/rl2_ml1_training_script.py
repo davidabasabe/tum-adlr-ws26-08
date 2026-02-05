@@ -42,8 +42,8 @@ clip_epsilon = 0.2
 entropy_coeff = 0.005
 gradient_max_norm = 0.5
 trials = 6000  # Number of different tasks to sample (Octavio's does 5000 for ML10)
-episodes_per_trial = 9  # Episodes per task (adaptation opportunity) -> Octavio's does practically 9 eps
-tbptt_chunk_size = 400 
+episodes_per_trial = 10  # Episodes per task (adaptation opportunity) -> Octavio's does practically 9 eps
+tbptt_chunk_size = 600 
 
 # Optimizer arguments
 policy_optimizer_args = {
@@ -59,9 +59,9 @@ value_optimizer_args = {
 }
 
 num_epochs = 10
-mini_batch_size = 30 # Octavio's
+mini_batch_size = 25 # Octavio's
 
-n_envs = 3  # Parallel environments per task
+n_envs = 50  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3

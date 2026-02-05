@@ -37,7 +37,7 @@ print(f"Training on task: {task_name}")
 print(f"Task: {selected_task}")
 
 # Create vectorized environments with the same task
-n_envs = 100
+n_envs = 50
 
 def make_env():
     """Factory function to create a MetaWorld environment"""
@@ -78,14 +78,14 @@ val_hidden_size= 256
 val_num_layers = 2
 
 # Hyperparameters
-gamma = 0.99
+gamma = 0.995
 gae_lambda = 0.95 # Think of long term reward assignment
 horizon = 500  # MetaWorld episodes are typically 500 steps
 iterations = 400
 clip_epsilon = 0.2
 entropy_coeff = 0.005
 gradient_max_norm = 0.5
-tbptt_chunk_size = 400
+tbptt_chunk_size = 600
 
 # Optimizer arguments
 policy_optimizer_args = {
