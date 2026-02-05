@@ -9,6 +9,7 @@ from RL2.PPO import PPO_training_loop
 from RL2.ValueNetwork import GRUValueNetwork
 from RL2.PolicyNetwork import GRUPolicyNetwork
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
+from RL2.TaskFactory import TaskSpec, TaskFactory
 import torch
 import torch.nn as nn
 import wandb
@@ -24,34 +25,44 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 ##           ENV CREATION            ##
 #######################################
 
-# Sample a single task from MetaWorld ML1
-ml1 = metaworld.ML1('pick-place-v3')  
+# Sample MetaWorld ML1 pick-place task
+ml1 = metaworld.ML1('pick-place-v3')
 
-# Get the task and environment class
 task_name = 'pick-place-v3'
 env_cls = ml1.train_classes[task_name]
+
+# Get all 50 training task variations (different goal positions)
 train_tasks = [task for task in ml1.train_tasks]
-selected_task = train_tasks[0]  # Select first task
+test_tasks = [task for task in ml1.test_tasks]  # 10 held-out test variations
 
-print(f"Training on task: {task_name}")
-print(f"Task: {selected_task}")
+n_envs = 30
 
-# Create vectorized environments with the same task
-n_envs = 50
+print(f"Task: {task_name}")
+print(f"Number of training task variations: {len(train_tasks)}")
+print(f"Number of test task variations: {len(test_tasks)}")
 
-def make_env():
-    """Factory function to create a MetaWorld environment"""
-    env = env_cls()
-    env.set_task(selected_task)
-    return env
+# Create TaskSpec for each training task variation
+task_specs = []
+for task in train_tasks:
+    task_specs.append(
+        TaskSpec(
+            env_ctor=env_cls,
+            kwargs={},  # No kwargs needed, task is set via set_task()
+            task=task,  # MetaWorld task object with specific goal
+            weight=1.0  # Equal probability for all task variations
+        )
+    )
 
-# Create vectorized environments
-envs = AsyncVectorEnv([make_env for _ in range(n_envs)])
+# Create TaskFactory that will sample different goal positions
+task_factory = TaskFactory(
+    task_specs=task_specs,
+    num_envs=n_envs,  # Vectorized copies of the same sampled task
+)
 
-# Get observation and action space dimensions
-single_env = make_env()
-obs_space = single_env.observation_space
-act_space = single_env.action_space
+# Sample one task to get observation/action space
+envs = task_factory.sample()
+obs_space = envs.single_observation_space
+act_space = envs.single_action_space
 
 if isinstance(obs_space, gym.spaces.Discrete):
     in_features = obs_space.n
@@ -168,7 +179,6 @@ if use_wandb:
             
             # Environment
             "env_name": task_name,
-            "task": str(selected_task),
             
             # PPO specific
             "clip_epsilon": clip_epsilon,

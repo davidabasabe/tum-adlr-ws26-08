@@ -26,14 +26,6 @@ import metaworld
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print(f"Using device: {device}")
 
-# Create MetaWorld environment
-ml1 = metaworld.ML1('pick-place-v3')
-
-task_name = 'pick-place-v3'
-env_cls = ml1.train_classes[task_name]
-test_tasks = [task for task in ml1.test_tasks]
-selected_task = test_tasks[0]  # Same task as used in training
-
 # Sample MetaWorld ML1 pick-place task
 #ml1 = metaworld.ML1('pick-place-v3')
 #

@@ -94,7 +94,7 @@ print(f"Loaded model from: {model_path}")
 
 print("\n=== Starting Evaluation on Multiple Task Variations ===")
 
-eval_episodes_per_task = 3
+eval_episodes_per_task = 1
 num_tasks_to_eval = min(10, len(train_tasks))  # Evaluate on up to 10 different task variations
 horizon = 500
 
