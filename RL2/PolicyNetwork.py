@@ -407,7 +407,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
 
     def __init__(self,
                  action_space: gym.spaces,
-                 gru_net
+                 gru_net,
+                 use_layer_norm=True
     ):
         super().__init__(
             action_space=action_space,
@@ -416,12 +417,57 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         self.gru_net = gru_net
         gru_out_features = self.gru_net.hidden_size
 
+        # Add Layer Normalization
+        self.use_layer_norm = use_layer_norm
+        if self.use_layer_norm:
+            self.layer_norm = nn.LayerNorm(gru_out_features)
+
+        for name, param in self.gru_net.named_parameters():
+            if "bias" in name:
+                nn.init.constant_(param, 0)
+            elif "weight" in name:
+                nn.init.orthogonal_(param, 1.0)
+
+        #self.encoder_num_hidden = 128 # Octavio
+#
+        ## Initialise embedding layers (Octavio) -> each layer needs to receive an input augmented with prev rewards and prev dones
+        #self.first_input_encoder = nn.Sequential(
+        #    self.layer_init(nn.Linear(self.gru_net.input_size, self.encoder_num_hidden - 2)),
+        #    nn.ReLU()
+        #)
+        #
+        #self.second_input_encoder = nn.Sequential(
+        #    self.layer_init(nn.Linear(self.encoder_num_hidden, self.gru_net.input_size - 2)),
+        #    nn.ReLU()
+        #)
+
         # Output layer
         if self.action_type == "continuous":
-            self.action_mean = nn.Linear(gru_out_features, self.action_dimension)
+            # self.action_mean = nn.Linear(gru_out_features, self.action_dimension) For simple envs like lunar lander
+
+            self.action_mean = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
+                self.layer_init(nn.Linear(gru_out_features, 256)),
+                nn.Tanh(),
+                nn.Dropout(0.5),
+                self.layer_init(nn.Linear(256, 128)),
+                nn.Tanh(),
+                nn.Dropout(0.5),
+                self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
+            )
+            
             self.log_std = nn.Parameter(torch.zeros(self.action_dimension))
         else:
-            self.action_logits = nn.Linear(gru_out_features, self.action_dimension)
+            # self.action_logits = nn.Linear(gru_out_features, self.action_dimension) Simple envs
+
+            self.action_logits = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
+                self.layer_init(nn.Linear(gru_out_features, 256)),
+                nn.Tanh(),
+                nn.Dropout(0.5),
+                self.layer_init(nn.Linear(256, 128)),
+                nn.Tanh(),
+                nn.Dropout(0.5),
+                self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
+            )
 
         self.hidden_state = None
 
@@ -447,9 +493,9 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         # Pass through GRU
         out, self.hidden_state = self.gru_net(obs, self.hidden_state)  # out: (N, T, H)
 
-        # Take last timestep hidden state
-        #last_out = out[:, -1, :]  # (N, H) In GRU, the last hidden state is the output of the network 
-        #-> no differentiation between h and output
+        # Apply Layer Normalization
+        if self.use_layer_norm:
+            out = self.layer_norm(out)  # Normalize along the hidden_size dimension
 
         # Compute action outputs
         if self.action_type == "continuous":
@@ -635,3 +681,175 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         """Detach hidden state from computation graph for truncated BPTT"""
         if self.hidden_state is not None:
             self.hidden_state = self.hidden_state.detach()
+
+    def layer_init(self, layer, std=np.sqrt(2), bias_const=0.0):
+        torch.nn.init.orthogonal_(layer.weight, std)
+        torch.nn.init.constant_(layer.bias, bias_const)
+        return layer
+    
+    # Monte Carlo Dropout functions
+    def mc_forward(self, obs, num_samples=20):
+        """
+        MC Dropout forward pass: runs multiple forward passes with dropout enabled.
+
+        Handles both single observations (D,) and batched observations (N, D).
+
+        Args:
+            obs: Observation tensor or numpy array
+                - Single: shape (D,) 
+                - Batch: shape (N, D)
+            num_samples: Number of MC samples (uses self.mc_samples if None)
+
+        Returns:
+            dict containing:
+                - For continuous: 'means', 'mean_prediction', 'epistemic_uncertainty', 'predictive_std'
+                - For discrete: 'logits', 'probs_samples', 'mean_probs', 'prob_variance'
+                All arrays match input shape (single or batched)
+        """
+
+        device = next(self.parameters()).device
+        if not isinstance(obs, torch.Tensor):
+            obs = torch.from_numpy(np.array(obs, dtype=np.float32))
+        obs = obs.to(device)
+
+        # For a single input
+        single_state = False
+        if obs.ndim == 1:
+            single_state = True
+            obs = obs.unsqueeze(0).unsqueeze(1)  # (1, 1, D)
+        # For batched inputs, but a single timestep
+        elif obs.ndim == 2:
+            obs = obs.unsqueeze(1)  # (N, 1, D)
+            if obs.shape[0] == 1:
+                single_state = True
+        elif obs.ndim == 3 and obs.shape[1] > 1:
+            raise ValueError("Sampling an action should have time dimension 1")
+        #else: # For (N, T, D) Case (Not useful for sampling 1 action, N, 1, D shape ensured before)
+        #    # Only take the last observation for the next prediction and restore (N, 1, D) shape
+        #    last_obs = obs[:, -1, :].unsqueeze(1) 
+
+        batch_size = obs.shape[0]
+
+        # Enable dropout for MC sampling
+        self.train()
+
+        # Save original hidden state for all forward passes
+        temp_hidden = self.hidden_state.clone()
+
+        if self.action_type == "continuous":
+            # Collect means from multiple forward passes
+            means = []
+            for _ in range(num_samples):
+                self.set_hidden_state(temp_hidden)
+                dist = self.forward(obs)
+                means.append(dist.mean)
+
+            means = torch.stack(means)  # (num_samples, batch_size, action_dim)
+
+            # Calculate statistics
+            mean_prediction = means.mean(dim=0)  # (batch_size, action_dim)
+            epistemic_uncertainty = means.var(dim=0)  # (batch_size, action_dim)
+
+            result = {
+                'means': means,
+                'mean_prediction': mean_prediction,
+                'epistemic_uncertainty': epistemic_uncertainty,
+                'predictive_std': epistemic_uncertainty.sqrt()
+            }
+
+        else:  # discrete
+            # Collect logits from multiple forward passes
+            logits_samples = []
+            for _ in range(num_samples):
+                self.set_hidden_state(temp_hidden)
+                dist = self.forward(obs)
+                logits_samples.append(dist.logits)
+
+            logits_samples = torch.stack(logits_samples)  # (num_samples, batch_size, num_actions)
+
+            # Convert to probabilities
+            probs_samples = torch.softmax(logits_samples, dim=-1)
+
+            # Average probabilities
+            mean_probs = probs_samples.mean(dim=0)  # (batch_size, num_actions)
+
+            # Variance in probabilities
+            prob_variance = probs_samples.var(dim=0)  # (batch_size, num_actions)
+
+            result = {
+                'logits': logits_samples,
+                'probs_samples': probs_samples,
+                'mean_probs': mean_probs,
+                'prob_variance': prob_variance
+            }
+
+        # Return to eval mode
+        #self.eval()
+
+        # Remove batch dimension if input was single observation
+        if single_state:
+            for key in result:
+                if result[key].shape[0] == 1 or result[key].shape[1] == 1:
+                    # For 'means', 'logits', 'probs_samples': (num_samples, 1, D) -> (num_samples, D)
+                    if result[key].ndim == 3:
+                        result[key] = result[key].squeeze(1)
+                    # For others: (1, D) -> (D)
+                    elif result[key].ndim == 2:
+                        result[key] = result[key].squeeze(0)
+
+        return result
+
+
+    def get_mutual_information(self, obs, num_samples=20):
+        """
+        Compute mutual information for uncertainty estimation.
+
+        Handles both single observations and batched observations from vectorized envs.
+
+        Args:
+            obs: Observation (D,) or batch (N, D)
+            num_samples: Number of MC samples
+
+        Returns:
+            torch.Tensor: 
+                - Single obs: scalar tensor (can call .item())
+                - Batch obs: tensor of shape (N,)
+        """
+
+        device = next(self.parameters()).device
+        if not isinstance(obs, torch.Tensor):
+            obs = torch.from_numpy(np.array(obs, dtype=np.float32))
+        obs = obs.to(device)
+
+        # Track if single observation
+        single_obs = obs.ndim == 1
+        if single_obs:
+            obs = obs.unsqueeze(0)
+
+        mc_results = self.mc_forward(obs, num_samples)
+
+        if self.action_type == "continuous":
+            # For continuous actions, use differential entropy approximation
+            epistemic_var = mc_results['epistemic_uncertainty']
+            mi = 0.5 * torch.log(epistemic_var + 1e-8).sum(dim=-1)  # (batch_size,)
+            mi = mi.squeeze(1) # Squeeze extra dim for 1 timestep (mi, T) -> T = 1 always
+
+        else:  # discrete
+            # Entropy of mean predictive distribution
+            mean_probs = mc_results['mean_probs']
+            entropy_mean = -(mean_probs * torch.log(mean_probs + 1e-8)).sum(dim=-1)
+
+            # Expected entropy across samples
+            probs_samples = mc_results['probs_samples']
+            entropies = -(probs_samples * torch.log(probs_samples + 1e-8)).sum(dim=-1)
+            expected_entropy = entropies.mean(dim=0)
+
+            # Mutual information
+            mi = entropy_mean - expected_entropy  # (batch_size,)
+            mi = mi.squeeze(2) # Squeeze extra dim for 1 timestep (n_mc, n_envs, T, action_dims) -> T = 1 always
+
+        # Return scalar if input was single observation
+        if single_obs:
+            mi = mi.squeeze(0)  # (1,) -> ()
+
+        return mi

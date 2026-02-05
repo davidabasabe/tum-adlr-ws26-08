@@ -187,11 +187,23 @@ def run_policy_in_env(
 
         for time_step in range(horizon):
 
+            # Save original hidden state before taking action to get proper uncertainty with MI
+            policy_hidden_before_action = policy.get_hidden_state().clone()
+
             actions, log_probs = policy.sample_probabilistic_action(network_input)
             next_obs, rewards, terminated, truncated, info = env.step(actions)
 
+            # Save original hidden state after action to keep going forward in ep without hidden state mismatches
+            policy_hidden_state_after_action = policy.get_hidden_state().clone()
+
+            # Set hidden state to before taking action to evaluate MI
+            policy.set_hidden_state(policy_hidden_before_action)
+
             # Get mutual information measurement to log
-            mi = policy.get_mutual_information(network_input, num_samples=10)
+            mi = policy.get_mutual_information(network_input, num_samples=25)
+
+            # Set hidden state back to after taking action to not break temporal hidden state dependence
+            policy.set_hidden_state(policy_hidden_state_after_action)
 
             # Convert MI to numpy if it's a tensor
             if isinstance(mi, torch.Tensor):
@@ -491,8 +503,6 @@ def PPO_update_networks(
                 assert new_log_probs_chunk.shape == old_log_probs_chunk.shape, f"Shape mismatch: new_logs {new_log_probs_chunk.shape}, old_logs {old_log_probs_chunk.shape}"
                 # -> The following must not be the case for discrete actions space, actions will be (N,T) there and not (N,T,_)
                 #assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {net_inputs_batch.ndim} actions batch {actions_batch.ndim}"
-
-                # TODO: Try out calculating mutual information and using it as an exploration reward
 
                 ratios = torch.exp(new_log_probs_chunk - old_log_probs_chunk)
                 unclippeds = ratios * advantages_chunk
