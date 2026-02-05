@@ -104,12 +104,20 @@ def RL2_training_loop(
 
                     # Exp to ensure rewards are only positive, bounded by zero. No extra reward for exploring states with low MI
                     # but higher reward bonus for exploring states with higher MI, so where model uncertainty is high
-                    #mi_bonus = (torch.exp(mi_reshaped) * 0.1).unsqueeze(-1) 
+                    # Normalising in order to get 0 bonus for states without any MI gain 
+                    mi_min = mi_reshaped.min(dim=-1, keepdim=True).values
+                    mi_max = mi_reshaped.max(dim=-1, keepdim=True).values
 
-                    mi_bonus = (mi_reshaped * 0.1).unsqueeze(-1) # Trying it out with punishing staying in parts with low model uncertainty
-                    mi_bonus = mi_bonus.to(device)
+                    mi_bonus = ((mi_reshaped - mi_min) / (mi_max - mi_min + 1e-8)) * 0.1
 
-                    ep_rewards = ep_rewards + mi_bonus
+                    # Bound mi bonus just in case MI goes up very high
+                    #max_mi_bonus = 3
+                    #mi_bonus = torch.clamp(mi_bonus, max_mi_bonus) 
+
+                    #mi_bonus = (mi_reshaped * 0.1).unsqueeze(-1) # Trying it out with punishing staying in parts with low model uncertainty
+                    #mi_bonus = mi_bonus.to(device)
+
+                    ep_rewards = ep_rewards + mi_bonus.unsqueeze(-1).to(device)
 
                     print(f"Mean bonus for MI: {mi_bonus.mean()}")   
 

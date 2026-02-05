@@ -448,10 +448,10 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             self.action_mean = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
                 self.layer_init(nn.Linear(gru_out_features, 256)),
                 nn.Tanh(),
-                nn.Dropout(0.5),
+                nn.Dropout(0.2),
                 self.layer_init(nn.Linear(256, 128)),
                 nn.Tanh(),
-                nn.Dropout(0.5),
+                nn.Dropout(0.2),
                 self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
             )
             
@@ -466,10 +466,10 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             self.action_logits = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
                 self.layer_init(nn.Linear(gru_out_features, 256)),
                 nn.Tanh(),
-                nn.Dropout(0.5),
+                nn.Dropout(0.2),
                 self.layer_init(nn.Linear(256, 128)),
                 nn.Tanh(),
-                nn.Dropout(0.5),
+                nn.Dropout(0.2),
                 self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
             )
 
