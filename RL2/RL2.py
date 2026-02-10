@@ -76,6 +76,7 @@ def RL2_training_loop(
         tr_old_log_probs = []
         tr_network_inputs = []
         tr_episode_metrics = []
+        tr_mutual_information = []
         prev_network_input = None
 
         # For debugging purposes
@@ -102,24 +103,43 @@ def RL2_training_loop(
                     # Experiment with rewarding exploring states with higher mutual information
                     mi_reshaped = torch.from_numpy(np.stack(episode_trajectory["mutual_information"], axis=1))
 
-                    # Exp to ensure rewards are only positive, bounded by zero. No extra reward for exploring states with low MI
-                    # but higher reward bonus for exploring states with higher MI, so where model uncertainty is high
-                    # Normalising in order to get 0 bonus for states without any MI gain 
-                    mi_min = mi_reshaped.min(dim=-1, keepdim=True).values
-                    mi_max = mi_reshaped.max(dim=-1, keepdim=True).values
+                    # Normalise per env
+                    #mi_normalised = normalise_per_env(mi_reshaped).to(device)
 
-                    mi_bonus = ((mi_reshaped - mi_min) / (mi_max - mi_min + 1e-8)) * 0.1
-
-                    # Bound mi bonus just in case MI goes up very high
-                    #max_mi_bonus = 3
-                    #mi_bonus = torch.clamp(mi_bonus, max_mi_bonus) 
-
-                    #mi_bonus = (mi_reshaped * 0.1).unsqueeze(-1) # Trying it out with punishing staying in parts with low model uncertainty
+                    #mi_bonus = mi_normalised * 0.1
+#
+                    ## Exp to ensure rewards are only positive, bounded by zero. No extra reward for exploring states with low MI
+                    ## but higher reward bonus for exploring states with higher MI, so where model uncertainty is high
+                    ## Normalising in order to get 0 bonus for states without any MI gain 
+                    #mi_min = mi_reshaped.min(dim=-1, keepdim=True).values
+                    #mi_max = mi_reshaped.max(dim=-1, keepdim=True).values
+#
+                    #mi_bonus = ((mi_reshaped - mi_min) / (mi_max - mi_min + 1e-8)) * 0.1
+#
+                    #mi_bonus = mi_bonus.unsqueeze(-1)
+#
+                    ## Calculate cumulative mean
+                    #cumsum = ep_rewards.cumsum(dim=1)
+                    #_, T, _ = ep_rewards.shape
+                    #counts = torch.arange(1, T+1).view(1, T, 1).to(device)
+                    #cumulative_mean = cumsum / counts
+#
+                    ## Create mask: True where rewards are below mean (need exploration)
+                    #exploration_mask = ep_rewards < cumulative_mean  # shape: (N, T, 1)
+#
+                    ## Apply mask to MI bonus
+                    #mi_bonus_masked = mi_bonus.to(device) * exploration_mask.to(device)  # shape: (N, T, 1)
+#
+                    ## Bound mi bonus just in case MI goes up very high
+                    ##max_mi_bonus = 3
+                    ##mi_bonus = torch.clamp(mi_bonus, max_mi_bonus) 
+#
+                    ##mi_bonus = (mi_reshaped * 0.1).unsqueeze(-1) # Trying it out with punishing staying in parts with low model uncertainty
                     #mi_bonus = mi_bonus.to(device)
 
-                    ep_rewards = ep_rewards + mi_bonus.unsqueeze(-1).to(device)
+                    #ep_rewards = ep_rewards + mi_bonus
 
-                    print(f"Mean bonus for MI: {mi_bonus.mean()}")   
+                    #print(f"Mean bonus for MI: {mi_bonus.mean()}")   
 
                 tr_obs.append(ep_obs)
                 tr_actions.append(ep_actions)
@@ -132,6 +152,7 @@ def RL2_training_loop(
                 tr_network_inputs.append(ep_network_inputs)
                 tr_episode_metrics.append(ep_obs_metrics)
                 prev_network_input = ep_network_inputs[:, -1, :]
+                tr_mutual_information.append(mi_reshaped)
 
                 print(f"\nTrial {trial + 1}/{trials}, Episode {episode + 1}/{episodes_per_trial}")
                 for key, value in ep_obs_metrics.items():
@@ -191,6 +212,7 @@ def RL2_training_loop(
         tr_infos = [info for ep_infos in tr_infos for info in ep_infos]
         tr_old_log_probs = torch.cat(tr_old_log_probs, dim=1).to(device)
         tr_network_inputs = torch.cat(tr_network_inputs, dim=1).to(device)
+        tr_mutual_information = torch.cat(tr_mutual_information, dim=1).to(device)
         assert tr_obs.ndim == 3, tr_obs.shape
         N, T, D = tr_obs.shape
         expected_T = horizon * episodes_per_trial
@@ -202,6 +224,22 @@ def RL2_training_loop(
         # rewards_target_mean = 0.1 # Every single task should have a similar scale of rewards around a set mean (value comes from Octavio)
         # tr_rewards = (tr_rewards / (env_means + 1e-8)) * rewards_target_mean
 
+        # Compute mean and std per task (per env across timesteps)
+        tr_mi_mean = tr_mutual_information.mean(dim=1, keepdim=True)  # (N, 1)
+        tr_mi_std = tr_mutual_information.std(dim=1, keepdim=True)    # (N, 1)
+
+        tr_mi_normalised = (tr_mutual_information - tr_mi_mean) / (tr_mi_std + 1e-8)
+
+        # Exponential annealing to encourage exploration at the beginning and then no rewards later to ecnourage exploitation
+        beta = 0.999
+        exp_beta = beta ** torch.arange(T, dtype=torch.float32).unsqueeze(0)  # (1, T)
+
+        # Weight MI exploration bonus with exponentially decaying weights
+        tr_mi_bonus = tr_mi_normalised * exp_beta.to(device)
+
+        # Add MI reward bonus to normal trajectory rewards
+        tr_rewards = tr_rewards + tr_mi_bonus.unsqueeze(-1).to(device)
+        
 
         tr_advantages, tr_returns = rl2_compute_advantages_and_returns(
             value_network, tr_rewards, gamma, gae_lambda, tr_network_inputs, device

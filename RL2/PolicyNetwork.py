@@ -292,7 +292,8 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
             means = []
             for _ in range(num_samples):
                 dist = self.forward(obs)
-                means.append(dist.mean)
+                mean = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
+                means.append(mean)
 
             means = torch.stack(means)  # (num_samples, batch_size, action_dim)
 
@@ -640,11 +641,10 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         elif observation.ndim == 3 and observation.shape[1] > 1:
             raise ValueError("Sampling an action should have time dimension 1")
     
+        dist = self.forward(observation)
         if self.action_type == "continuous":
-            dist = self.forward(observation)
             actions = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
         else:
-            dist = self.forward(observation)
             actions = torch.argmax(dist.probs, dim=-1)
     
         # Forward returns (N, T, D) but action must be (N, D) for env input
@@ -746,7 +746,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             for _ in range(num_samples):
                 self.set_hidden_state(temp_hidden)
                 dist = self.forward(obs)
-                means.append(dist.mean)
+                mean = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
+                means.append(mean)
 
             means = torch.stack(means)  # (num_samples, batch_size, action_dim)
 
@@ -835,7 +836,9 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         if self.action_type == "continuous":
             # For continuous actions, use differential entropy approximation
             epistemic_var = mc_results['epistemic_uncertainty']
-            mi = 0.5 * torch.log(epistemic_var + 1e-8).sum(dim=-1)  # (batch_size,)
+            mi = epistemic_var.mean(dim=-1)
+            mi = torch.log1p(mi)
+            #mi = 0.5 * torch.log(epistemic_var + 1e-8).sum(dim=-1)  # (batch_size,)
             mi = mi.squeeze(1) # Squeeze extra dim for 1 timestep (mi, T) -> T = 1 always
 
         else:  # discrete
@@ -851,6 +854,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             # Mutual information
             mi = entropy_mean - expected_entropy  # (batch_size,)
             mi = mi.squeeze(2) # Squeeze extra dim for 1 timestep (n_mc, n_envs, T, action_dims) -> T = 1 always
+
+        mi = mi.clamp(-1, 1) # Prevent MI values from exploding
 
         # Return scalar if input was single observation
         if single_obs:
