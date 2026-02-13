@@ -182,7 +182,7 @@ print("GRU Value Network initialized")
 ##         W&B CONFIGURATION         ##
 #######################################
 
-use_wandb = False
+use_wandb = True
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
