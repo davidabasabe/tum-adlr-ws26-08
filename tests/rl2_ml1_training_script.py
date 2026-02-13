@@ -43,7 +43,7 @@ entropy_coeff = 0.02 # Higher because of exponential weighing
 gradient_max_norm = 0.5
 trials = 6000  # Number of different tasks to sample (Octavio's does 5000 for ML10)
 episodes_per_trial = 10  # Episodes per task (adaptation opportunity) -> Octavio's does practically 9 eps
-tbptt_chunk_size = 600 
+tbptt_chunk_size = 100 
 
 # Optimizer arguments
 policy_optimizer_args = {
