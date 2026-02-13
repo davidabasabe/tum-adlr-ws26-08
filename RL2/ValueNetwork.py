@@ -185,9 +185,10 @@ class GRUValueNetwork(BaseValueNetwork):
 
 
 class EncoderGRUValueNetwork(GRUValueNetwork):
-    def __init__(self, gru_net, encoder, use_layer_norm=True):
+    def __init__(self, gru_net, encoder, obs_dim, use_layer_norm=True):
         super.__init__(self, gru_net, use_layer_norm)
         self.encoder = encoder
+        self.obs_dim = obs_dim
 
     def forward(self, network_inputs):
         device = next(self.parameters()).device
@@ -207,10 +208,9 @@ class EncoderGRUValueNetwork(GRUValueNetwork):
         
         # 5. Re-concatenate
         # new_input shape: [N, (encoded_dim + meta_dim)]
-        new_input = torch.cat([encoded_obs, meta], dim=-1)
-        
+        network_inputs_with_encoded_obs = torch.cat([encoded_obs, meta], dim=-1)
         # 6. Pass to the GRU logic in the parent class
-        return super().forward(new_input)
+        return super().forward(network_inputs_with_encoded_obs)
 
 
 
