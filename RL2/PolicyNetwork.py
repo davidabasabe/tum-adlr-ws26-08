@@ -544,6 +544,7 @@ class EncoderGRUPolicyNetwork(GRUPolicyNetwork):
                  action_space: gym.spaces,
                  gru_net,
                  encoder,
+                 obs_dim,
                  use_layer_norm=True):
         super().__init__(
             gru_net=gru_net,
@@ -554,11 +555,10 @@ class EncoderGRUPolicyNetwork(GRUPolicyNetwork):
         self.encoder = encoder
         # 1. Store dimensions for slicing
         self.obs_dim = obs_dim
-        self.meta_dim = self.action_dimension + 1 + 1
+        self.meta_dim = self.action_dimension + 1 + 1 # +1 reward, +1 done
 
     def forward(self, network_inputs):
-        #Assumption: Network Inputs is a concatenation
-
+        #Assumption: Network Inputs is a concatenation in the RL2_network_input_creator style
         # 3. Extract the components
         # We take everything up to obs_dim as the observation
         obs = network_inputs[..., :self.obs_dim]
