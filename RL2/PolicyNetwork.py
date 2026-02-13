@@ -533,6 +533,32 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             self.hidden_state = self.hidden_state.detach()
 
     def layer_init(self, layer, std=np.sqrt(2), bias_const=0.0):
+
         torch.nn.init.orthogonal_(layer.weight, std)
         torch.nn.init.constant_(layer.bias, bias_const)
         return layer
+    
+
+class EncoderGRUPolicyNetwork(GRUPolicyNetwork):
+    def __init__(self,
+                 action_space: gym.spaces,
+                 gru_net,
+                 encoder,
+                 use_layer_norm=True):
+        super().__init__(
+            gru_net=gru_net,
+            use_layer_norm=use_layer_norm,
+            action_space=action_space
+        )
+        # TODO: add assert statement that checks compatibility between output_size of encoder and input_size of policy_network
+        self.encoder = encoder
+
+    def encode_obs(self, obs):
+        encoded_obs = self.encoder(obs)
+        return encoded_obs
+    
+
+
+
+
+        

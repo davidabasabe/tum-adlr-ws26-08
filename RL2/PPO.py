@@ -116,6 +116,7 @@ def run_policy_in_env(
         start_obs,
         network_input_creator,
         prev_network_input=None,
+        should_encode_obs = False,
         device="cpu"):
     trajectories = {
             "obs": [],
