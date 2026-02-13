@@ -59,7 +59,7 @@ value_optimizer_args = {
 }
 
 num_epochs = 10
-mini_batch_size = 1 # Octavio's
+mini_batch_size = 1
 
 n_envs = 1  # Parallel environments per task
 
@@ -163,11 +163,11 @@ print("GRU Value Network initialized")
 ##         W&B CONFIGURATION         ##
 #######################################
 
-use_wandb = True
+use_wandb = False
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
-        name=f"rl2-{task_name}",
+        name=f"rl2-{task_name}_last_mc_try?",
         config={
             # Training hyperparameters
             "gamma": gamma,
