@@ -41,7 +41,7 @@ iterations = 400
 clip_epsilon = 0.2
 entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 1000  # Number of different tasks to sample
+trials = 6000  # Number of different tasks to sample
 episodes_per_trial = 10  # Episodes per task (adaptation opportunity)
 
 # Optimizer arguments

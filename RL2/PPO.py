@@ -270,7 +270,7 @@ def run_policy_in_env(
                     actions_det = actions_det.to(device)
 
                 # Ensure explore_mask has correct shape for broadcasting
-                if action_type == "continuous":
+                if action_type == "continuous" and len(actions_prob.shape) != 1:
                     # actions shape: (N, action_dim)
                     explore_mask_expanded = explore_mask.unsqueeze(-1)  # (N, 1)
                 else:
@@ -280,10 +280,18 @@ def run_policy_in_env(
                 # Mix actions based on exploration mask (all on device)
                 actions = actions_prob * explore_mask_expanded + \
                          actions_det * (1 - explore_mask_expanded)
+                
+                actions_for_log_prob = actions.clone()
+
+                if len(actions_for_log_prob.shape) == 1:
+                    actions_for_log_prob = actions_for_log_prob.unsqueeze(0)
+
+                if len(actions_for_log_prob.shape) == 2:
+                    actions_for_log_prob = actions_for_log_prob.unsqueeze(1)
 
                 # For log_probs, recompute based on the actual mixed action
                 policy.set_hidden_state(original_hidden)
-                log_probs, _ = policy.get_log_prob_and_entropy(network_input.unsqueeze(1), actions.unsqueeze(1))
+                log_probs, _ = policy.get_log_prob_and_entropy(network_input.unsqueeze(1), actions_for_log_prob)
 
                 # Convert log_probs to numpy for storage
                 if isinstance(log_probs, torch.Tensor):
@@ -302,9 +310,17 @@ def run_policy_in_env(
                 elif isinstance(actions_det, torch.Tensor):
                     actions_det = actions_det.to(device)
 
+                actions_for_log_prob = actions_det.clone()
+
+                if len(actions_for_log_prob.shape) == 1:
+                    actions_for_log_prob = actions_for_log_prob.unsqueeze(0)
+
+                if len(actions_for_log_prob.shape) == 2:
+                    actions_for_log_prob = actions_for_log_prob.unsqueeze(1)
+
                 # Reset hidden state for log_prob computation
                 policy.set_hidden_state(original_hidden)
-                log_probs, _ = policy.get_log_prob_and_entropy(network_input.unsqueeze(1), actions_det.unsqueeze(1))
+                log_probs, _ = policy.get_log_prob_and_entropy(network_input.unsqueeze(1), actions_for_log_prob)
 
                 # Convert to numpy
                 if isinstance(log_probs, torch.Tensor):
@@ -325,7 +341,7 @@ def run_policy_in_env(
             # Construct network input for next iteration
             network_input = network_input_creator(next_obs, actions, rewards, 
                                                  terminated | truncated, action_type, 
-                                                 num_actions, device=None)
+                                                 num_actions, device=device)
 
             # Store trajectory information
             trajectories["obs"].append(obs)
