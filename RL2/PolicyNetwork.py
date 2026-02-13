@@ -855,7 +855,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             mi = entropy_mean - expected_entropy  # (batch_size,)
             mi = mi.squeeze(2) # Squeeze extra dim for 1 timestep (n_mc, n_envs, T, action_dims) -> T = 1 always
 
-        mi = mi.clamp(-1, 1) # Prevent MI values from exploding
+        #mi = mi.clamp(-1, 1) # Prevent MI values from exploding
 
         # Return scalar if input was single observation
         if single_obs:

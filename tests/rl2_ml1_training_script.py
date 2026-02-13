@@ -58,9 +58,9 @@ value_optimizer_args = {
 }
 
 num_epochs = 10
-mini_batch_size = 15
+mini_batch_size = 20
 
-n_envs = 30  # Parallel environments per task
+n_envs = 50  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
@@ -162,7 +162,7 @@ use_wandb = True
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
-        name=f"rl2-{task_name}",
+        name=f"rl2-{task_name}_UE_test",
         config={
             # Training hyperparameters
             "gamma": gamma,

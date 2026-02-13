@@ -81,12 +81,12 @@ def PPO_training_loop(
 
             # Exp to ensure rewards are only positive, bounded by zero. No extra reward for exploring states with low MI
             # but higher reward bonus for exploring states with higher MI, so where model uncertainty is high
-            mi_bonus = (torch.exp(mi_reshaped) * 0.1).unsqueeze(-1) 
-            mi_bonus = mi_bonus.to(device)
-        
-            rewards = rewards + mi_bonus
+            #mi_bonus = (torch.exp(mi_reshaped) * 0.1).unsqueeze(-1) 
+            #mi_bonus = mi_bonus.to(device)
+        #
+            #rewards = rewards + mi_bonus
 
-            print(f"Mean bonus for MI: {mi_bonus.mean()}")
+            #print(f"Mean bonus for MI: {mi_bonus.mean()}")
 
         # In your training loop, right after extracting tensors
         #print(f"Policy std parameter: {policy.log_std.exp() if hasattr(policy, 'log_std') else 'N/A'}")
@@ -128,7 +128,10 @@ def run_policy_in_env(
         horizon: int,
         start_obs,
         network_input_creator,
-        prev_network_input=None):
+        prev_network_input=None,
+        tau_k=None,
+        mi_history=None,
+        device="cpu"):
     trajectories = {
             "obs": [],
             "reward": [],
@@ -181,42 +184,148 @@ def run_policy_in_env(
     episode_mi_sums = np.zeros(batch_size)
     episode_mi_counts = np.zeros(batch_size)
     completed_episode_mi_means = []
+    
+    # Initialize MI tracking (persist across episodes in same trial)
+    if mi_history is None:
+        mi_history = []
+    if tau_k is None:
+        tau_k = None  # Will be computed adaptively
 
     with torch.no_grad():
         obs = start_obs
+
+        # Initialize for adaptive warmup approach
+        WARMUP_STEPS = 50  # Number of steps before threshold stabilizes
+
+        # Track exploration statistics
+        explore_count = 0
+        exploit_count = 0
 
         for time_step in range(horizon):
 
             # Save original hidden state before taking action to get proper uncertainty with MI
             policy_hidden_before_action = policy.get_hidden_state().clone()
 
-            actions, log_probs = policy.sample_probabilistic_action(network_input)
-            next_obs, rewards, terminated, truncated, info = env.step(actions)
-
-            # Save original hidden state after action to keep going forward in ep without hidden state mismatches
-            policy_hidden_state_after_action = policy.get_hidden_state().clone()
-
-            # Set hidden state to before taking action to evaluate MI
-            policy.set_hidden_state(policy_hidden_before_action)
-
             # Get mutual information measurement to log
-            mi = policy.get_mutual_information(network_input, num_samples=25)
+            mi = policy.get_mutual_information(network_input, num_samples=10)
 
-            # Set hidden state back to after taking action to not break temporal hidden state dependence
-            policy.set_hidden_state(policy_hidden_state_after_action)
-
-            # Convert MI to numpy if it's a tensor
+            # Convert MI to tensor consistently and send to device
             if isinstance(mi, torch.Tensor):
+                mi_tensor = mi.to(device)
                 mi_np = mi.cpu().numpy()
             else:
                 mi_np = mi if isinstance(mi, np.ndarray) else np.array([mi])
+                mi_tensor = torch.from_numpy(mi_np).to(device)
 
             # Handle single vs vectorized env
             if not is_vectorized:
                 mi_np = np.array([mi_np]) if mi_np.ndim == 0 else mi_np
+                if mi_tensor.ndim == 0:
+                    mi_tensor = mi_tensor.unsqueeze(0)
+
+            mi_history.append(mi_np)
+
+            # Set hidden state to before doing MC Forward for actual action to be taken
+            policy.set_hidden_state(policy_hidden_before_action)
+
+            # === ADAPTIVE WARMUP THRESHOLD (across entire trial) ===
+            total_steps = len(mi_history)  # Total steps across ALL episodes in this trial
+
+            if total_steps < WARMUP_STEPS:
+                tau_k = float(np.percentile(mi_np, 75))
+                if total_steps == 1:
+                    print(f"Trial warmup: tau_k will stabilize after {WARMUP_STEPS} total steps across all episodes")
+            else:
+                window_size = min(200, total_steps)
+                all_mi = np.concatenate(mi_history[-window_size:])
+                tau_k = float(np.percentile(all_mi, 75))
+
+                if total_steps == WARMUP_STEPS:
+                    print(f"Trial threshold stabilized at tau_k = {tau_k:.4f}")
+
+            # Create exploration mask (boolean or float tensor) - on device
+            explore_mask = (mi_tensor > tau_k).float().to(device)  # (N,) for vectorized, (1,) for single
+
+            # Save original hidden state
+            original_hidden = policy.get_hidden_state().clone()
+
+            # === MIXED SAMPLING ===
+            if explore_mask.sum() > 0:  # At least some envs should explore
+                # Sample probabilistic actions for all
+                actions_prob, log_probs = policy.sample_probabilistic_action(network_input)
+
+                # Reset hidden state and get deterministic actions
+                policy.set_hidden_state(original_hidden)
+                actions_det = policy.get_deterministic_argmax_action(network_input)
+
+                # Convert to tensors and send to device for mixing
+                if isinstance(actions_prob, np.ndarray):
+                    actions_prob = torch.from_numpy(actions_prob).to(device)
+                elif isinstance(actions_prob, torch.Tensor):
+                    actions_prob = actions_prob.to(device)
+
+                if isinstance(actions_det, np.ndarray):
+                    actions_det = torch.from_numpy(actions_det).to(device)
+                elif isinstance(actions_det, torch.Tensor):
+                    actions_det = actions_det.to(device)
+
+                # Ensure explore_mask has correct shape for broadcasting
+                if action_type == "continuous":
+                    # actions shape: (N, action_dim)
+                    explore_mask_expanded = explore_mask.unsqueeze(-1)  # (N, 1)
+                else:
+                    # actions shape: (N,) for discrete
+                    explore_mask_expanded = explore_mask
+
+                # Mix actions based on exploration mask (all on device)
+                actions = actions_prob * explore_mask_expanded + \
+                         actions_det * (1 - explore_mask_expanded)
+
+                # For log_probs, recompute based on the actual mixed action
+                policy.set_hidden_state(original_hidden)
+                log_probs, _ = policy.get_log_prob_and_entropy(network_input.unsqueeze(1), actions.unsqueeze(1))
+
+                # Convert log_probs to numpy for storage
+                if isinstance(log_probs, torch.Tensor):
+                    log_probs = log_probs.cpu().numpy()
+
+                # Track exploration stats
+                explore_count += int(explore_mask.sum().item())
+                exploit_count += int((1 - explore_mask).sum().item())
+            else:
+                # All deterministic
+                actions_det = policy.get_deterministic_argmax_action(network_input)
+
+                # Send to device if needed
+                if isinstance(actions_det, np.ndarray):
+                    actions_det = torch.from_numpy(actions_det).to(device)
+                elif isinstance(actions_det, torch.Tensor):
+                    actions_det = actions_det.to(device)
+
+                # Reset hidden state for log_prob computation
+                policy.set_hidden_state(original_hidden)
+                log_probs, _ = policy.get_log_prob_and_entropy(network_input.unsqueeze(1), actions_det.unsqueeze(1))
+
+                # Convert to numpy
+                if isinstance(log_probs, torch.Tensor):
+                    log_probs = log_probs.cpu().numpy()
+
+                actions = actions_det
+
+                # Track stats
+                exploit_count += batch_size
+
+            # Ensure actions are in correct format for env.step (CPU numpy)
+            if isinstance(actions, torch.Tensor):
+                actions = actions.cpu().numpy()
+
+            # Step environment
+            next_obs, rewards, terminated, truncated, info = env.step(actions)
 
             # Construct network input for next iteration
-            network_input = network_input_creator(next_obs, actions, rewards, terminated | truncated, action_type, num_actions, device=None)
+            network_input = network_input_creator(next_obs, actions, rewards, 
+                                                 terminated | truncated, action_type, 
+                                                 num_actions, device=None)
 
             # Store trajectory information
             trajectories["obs"].append(obs)
@@ -264,11 +373,11 @@ def run_policy_in_env(
             # Check for pre horizon end
             if is_vectorized:
                 if np.all(terminated) or np.all(truncated):
-                    print(f"premature termination in time step {time_step} of {horizon}")
+                    print(f"Premature termination at timestep {time_step}/{horizon}")
                     break
             else:
                 if terminated or truncated:
-                    print(f"premature termination in time step {time_step} of {horizon}")
+                    print(f"Premature termination at timestep {time_step}/{horizon}")
                     break
 
             # for next time_step:
@@ -277,6 +386,13 @@ def run_policy_in_env(
             prev_rewards = rewards
             prev_dones = terminated | truncated
 
+
+    # Calculate exploration statistics
+    total_actions = explore_count + exploit_count
+    exploration_ratio = explore_count / total_actions if total_actions > 0 else 0
+    
+    print(f"Exploration stats - Explore: {explore_count}, Exploit: {exploit_count}, Ratio: {exploration_ratio:.2%}")
+    print(f"Final tau_k: {tau_k:.4f}")
 
     terminated_arr = np.stack(trajectories["terminated"])
     if terminated_arr.ndim == 3:
@@ -311,7 +427,7 @@ def run_policy_in_env(
         "Mean MI per Episode": mean_mi_per_episode,
     }
 
-    return trajectories, observation_metrics
+    return trajectories, observation_metrics, mi_history, tau_k
 
 
 

@@ -82,10 +82,13 @@ def RL2_training_loop(
         # For debugging purposes
         policy_hidden_states = []
 
+        trial_mi_history = []
+        trial_tau_k = None
+
         for episode in range(episodes_per_trial):
                 
                 obs, info = current_env.reset()
-                episode_trajectory, ep_obs_metrics = run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator, prev_network_input=prev_network_input)
+                episode_trajectory, ep_obs_metrics, trial_mi_history, trial_tau_k = run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator, prev_network_input=prev_network_input, device=device, mi_history=trial_mi_history, tau_k=trial_tau_k)
                 ep_obs, ep_actions, ep_rewards, ep_next_obs, ep_terminateds, ep_truncateds, ep_infos, ep_old_log_probs, ep_network_inputs = extract_and_make_tensor(episode_trajectory,device, action_type)
                 # Track successes
                 if track_successes:
@@ -224,21 +227,22 @@ def RL2_training_loop(
         # rewards_target_mean = 0.1 # Every single task should have a similar scale of rewards around a set mean (value comes from Octavio)
         # tr_rewards = (tr_rewards / (env_means + 1e-8)) * rewards_target_mean
 
-        # Compute mean and std per task (per env across timesteps)
-        tr_mi_mean = tr_mutual_information.mean(dim=1, keepdim=True)  # (N, 1)
-        tr_mi_std = tr_mutual_information.std(dim=1, keepdim=True)    # (N, 1)
+        with torch.no_grad():
+            # Compute mean and std per task (per env across timesteps)
+            tr_mi_mean = tr_mutual_information.mean(dim=1, keepdim=True)  # (N, 1)
+            tr_mi_std = tr_mutual_information.std(dim=1, keepdim=True)    # (N, 1)
 
-        tr_mi_normalised = (tr_mutual_information - tr_mi_mean) / (tr_mi_std + 1e-8)
+            tr_mi_normalised = (tr_mutual_information - tr_mi_mean) / (tr_mi_std + 1e-8)
 
-        # Exponential annealing to encourage exploration at the beginning and then no rewards later to ecnourage exploitation
-        beta = 0.999
-        exp_beta = beta ** torch.arange(T, dtype=torch.float32).unsqueeze(0)  # (1, T)
+            # Exponential annealing to encourage exploration at the beginning and then no rewards later to ecnourage exploitation
+            beta = 0.99
+            exp_beta = beta ** torch.arange(T, dtype=torch.float32).unsqueeze(0)  # (1, T)
 
-        # Weight MI exploration bonus with exponentially decaying weights
-        tr_mi_bonus = tr_mi_normalised * exp_beta.to(device)
+            # Weight MI exploration bonus with exponentially decaying weights
+            tr_mi_bonus = tr_mi_normalised * exp_beta.to(device) * 0.01
 
-        # Add MI reward bonus to normal trajectory rewards
-        tr_rewards = tr_rewards + tr_mi_bonus.unsqueeze(-1).to(device)
+            # Add MI reward bonus to normal trajectory rewards
+            #tr_rewards = tr_rewards + tr_mi_bonus.unsqueeze(-1).to(device)
         
 
         tr_advantages, tr_returns = rl2_compute_advantages_and_returns(
