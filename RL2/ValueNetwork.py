@@ -175,7 +175,7 @@ class GRUValueNetwork(BaseValueNetwork):
 
 class EncoderGRUValueNetwork(GRUValueNetwork):
     def __init__(self, gru_net, encoder, obs_dim, use_layer_norm=True):
-        super.__init__(self, gru_net, use_layer_norm)
+        super().__init__(gru_net=gru_net, use_layer_norm=use_layer_norm)
         self.encoder = encoder
         self.obs_dim = obs_dim
 

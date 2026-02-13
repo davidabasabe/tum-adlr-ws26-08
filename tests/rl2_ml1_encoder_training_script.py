@@ -59,9 +59,9 @@ value_optimizer_args = {
 }
 
 num_epochs = 10
-mini_batch_size = 25 # Octavio's
+mini_batch_size = 15  # Octavio's
 
-n_envs = 50  # Parallel environments per task
+n_envs = 30  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
@@ -127,22 +127,26 @@ print(f"RL² network input dim: {in_features} (obs + prev_action + prev_reward +
 ##         NETWORK CREATION          ##
 #######################################
 
+meta_inputs_dims = out_features + 2
+
 # Create encoders for policy and value networks
 policy_encoder = nn.Sequential(
     nn.Linear(in_features, 256), 
     nn.ReLU(),
-    nn.Linear(256, 126)
+    nn.Linear(256, 26),
+    nn.ReLU()
     ) 
 
 value_net_encoder = nn.Sequential(
     nn.Linear(in_features, 256), 
     nn.ReLU(),
-    nn.Linear(256, 126)
+    nn.Linear(256, 26),
+    nn.ReLU()
     ) 
 
 # Create GRU module for policy
 policy_gru = nn.GRU(
-    input_size=128,
+    input_size= 26 + meta_inputs_dims,
     hidden_size=hidden_size,
     num_layers=num_layers,
     batch_first=True
@@ -160,7 +164,7 @@ print("GRU Policy Network initialized")
 
 # Create GRU module for value network
 value_gru = nn.GRU(
-    input_size=128,
+    input_size= 26 + meta_inputs_dims,
     hidden_size=hidden_size,
     num_layers=num_layers,
     batch_first=True
@@ -178,7 +182,7 @@ print("GRU Value Network initialized")
 ##         W&B CONFIGURATION         ##
 #######################################
 
-use_wandb = True
+use_wandb = False
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
