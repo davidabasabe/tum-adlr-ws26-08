@@ -375,8 +375,8 @@ def PPO_update_networks(
     kl_divs = []
 
     # Adding exp decaying weight for entropy coefficient -> be more random at the beginning, more deterministic later
-    beta = 0.99
-    exp_beta = beta ** torch.arange(total_timesteps, dtype=torch.float32).unsqueeze(0)  # (1, T)
+    #beta = 0.99
+    #exp_beta = beta ** torch.arange(total_timesteps, dtype=torch.float32).unsqueeze(0)  # (1, T)
 
     for epoch in range(num_epochs):
         # Everything is shape (N * T, D) for FF -> batching random steps together
@@ -425,7 +425,7 @@ def PPO_update_networks(
                     returns_chunk = returns_batch[:, t_start:t_end, :]
                     advantages_chunk = advantages_batch[:, t_start:t_end]
                     #old_values_chunk = old_values_batch[:, t_start:t_end, :]  # NEW: Chunk old_values
-                    ent_exp_beta = exp_beta[:, t_start:t_end] # grabbing only the specific exp weights for this chunk
+                    #ent_exp_beta = exp_beta[:, t_start:t_end] # grabbing only the specific exp weights for this chunk
 
                     # Detach hidden states to truncate gradients
                     policy.detach_hidden_state()
@@ -459,7 +459,7 @@ def PPO_update_networks(
                 #assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {net_inputs_batch.ndim} actions batch {actions_batch.ndim}"
 
                 # Weight the entropies to reduce across the episode
-                entropies_chunk *= ent_exp_beta
+                #entropies_chunk *= ent_exp_beta
 
                 ratios = torch.exp(new_log_probs_chunk - old_log_probs_chunk)
                 unclippeds = ratios * advantages_chunk
