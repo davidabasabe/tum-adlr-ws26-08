@@ -152,7 +152,6 @@ def run_policy_in_env(
         prev_rewards = torch.zeros(batch_size, 1)
         # Previous done
         prev_dones = torch.ones(batch_size, 1)  # episode start signal
-        
         network_input = network_input_creator(start_obs, prev_actions, prev_rewards, prev_dones, action_type, num_actions, device=device)
         trajectories["network_inputs"].append(network_input)  # [N, D] or [N, T, D]
     else:
@@ -168,7 +167,6 @@ def run_policy_in_env(
     
     with torch.no_grad():
         obs = start_obs
-        
         for time_step in range(horizon):
 
             actions, log_probs = policy.sample_probabilistic_action(network_input)

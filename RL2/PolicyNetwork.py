@@ -552,11 +552,27 @@ class EncoderGRUPolicyNetwork(GRUPolicyNetwork):
         )
         # TODO: add assert statement that checks compatibility between output_size of encoder and input_size of policy_network
         self.encoder = encoder
+        # 1. Store dimensions for slicing
+        self.obs_dim = obs_dim
+        self.meta_dim = self.action_dimension + 1 + 1
 
-    def encode_obs(self, obs):
+    def forward(self, network_inputs):
+        #Assumption: Network Inputs is a concatenation
+
+        # 3. Extract the components
+        # We take everything up to obs_dim as the observation
+        obs = network_inputs[..., :self.obs_dim]
+        meta = network_inputs[..., self.obs_dim:] # action, reward, done
+        
+        # 4. Encode the observation
         encoded_obs = self.encoder(obs)
-        return encoded_obs
-    
+        
+        # 5. Re-concatenate
+        # new_input shape: [N, (encoded_dim + meta_dim)]
+        new_input = torch.cat([encoded_obs, meta], dim=-1)
+        
+        # 6. Pass to the GRU logic in the parent class
+        return super().forward(new_input)
 
 
 
