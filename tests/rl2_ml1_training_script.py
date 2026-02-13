@@ -59,9 +59,9 @@ value_optimizer_args = {
 }
 
 num_epochs = 10
-mini_batch_size = 1
+mini_batch_size = 5
 
-n_envs = 1  # Parallel environments per task
+n_envs = 20  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
@@ -107,11 +107,11 @@ task_factory = TaskFactory(
 # Sample one task to get observation/action space
 envs = task_factory.sample()
 
-obs_space = envs.observation_space
-act_space = envs.action_space
+#obs_space = envs.observation_space
+#act_space = envs.action_space
 
-#obs_space = envs.single_observation_space
-#act_space = envs.single_action_space
+obs_space = envs.single_observation_space
+act_space = envs.single_action_space
 
 if isinstance(act_space, gym.spaces.Discrete):  
     out_features = act_space.n
