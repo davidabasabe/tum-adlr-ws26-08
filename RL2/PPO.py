@@ -374,6 +374,10 @@ def PPO_update_networks(
     value_losses = []
     kl_divs = []
 
+    # Adding exp decaying weight for entropy coefficient -> be more random at the beginning, more deterministic later
+    beta = 0.99
+    exp_beta = beta ** torch.arange(total_timesteps, dtype=torch.float32).unsqueeze(0)  # (1, T)
+
     for epoch in range(num_epochs):
         # Everything is shape (N * T, D) for FF -> batching random steps together
         # For RNNs, shape is maintained as (N, T, D) -> complete trajectories are batched together, but the timesteps and their sequence are not touched
@@ -421,12 +425,13 @@ def PPO_update_networks(
                     returns_chunk = returns_batch[:, t_start:t_end, :]
                     advantages_chunk = advantages_batch[:, t_start:t_end]
                     #old_values_chunk = old_values_batch[:, t_start:t_end, :]  # NEW: Chunk old_values
+                    ent_exp_beta = exp_beta[:, t_start:t_end] # grabbing only the specific exp weights for this chunk
 
                     # Detach hidden states to truncate gradients
                     policy.detach_hidden_state()
                     value_network.detach_hidden_state()
                 
-                # Non-recurrent: one pass in the loop, where the entire batch is the time chunk (normal baclpropagation)
+                # Non-recurrent: one pass in the loop, where the entire batch is the time chunk (normal backpropagation)
                 else: 
                     net_inputs_chunk = net_inputs_batch
                     actions_chunk = actions_batch
@@ -452,6 +457,9 @@ def PPO_update_networks(
                 assert new_log_probs_chunk.shape == old_log_probs_chunk.shape, f"Shape mismatch: new_logs {new_log_probs_chunk.shape}, old_logs {old_log_probs_chunk.shape}"
                 # -> The following must not be the case for discrete actions space, actions will be (N,T) there and not (N,T,_)
                 #assert net_inputs_batch.ndim == actions_batch.ndim, f"Dimensions mismatch: net inputs batch {net_inputs_batch.ndim} actions batch {actions_batch.ndim}"
+
+                # Weight the entropies to reduce across the episode
+                entropies_chunk *= ent_exp_beta
 
                 ratios = torch.exp(new_log_probs_chunk - old_log_probs_chunk)
                 unclippeds = ratios * advantages_chunk

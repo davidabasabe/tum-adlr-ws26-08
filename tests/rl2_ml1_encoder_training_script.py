@@ -114,11 +114,10 @@ if isinstance(act_space, gym.spaces.Discrete):
 else: 
     out_features = act_space.shape[0]
 
-# RL² network input: obs + prev_action + prev_reward + prev_done
 if isinstance(obs_space, gym.spaces.Discrete):
-    in_features = obs_space.n + out_features + 2
+    in_features = obs_space.n #+ out_features + 2
 else:
-    in_features = obs_space.shape[0] + out_features + 2
+    in_features = obs_space.shape[0] #+ out_features + 2
 
 print(f"Observation dim: {obs_space.shape[0]}")
 print(f"Action dim: {out_features}")
@@ -154,6 +153,7 @@ policy_network = EncoderGRUPolicyNetwork(
     action_space=act_space,
     gru_net=policy_gru,
     encoder=policy_encoder,
+    obs_dim=in_features,
     use_layer_norm=True
 )
 print("GRU Policy Network initialized")
@@ -169,7 +169,8 @@ value_gru = nn.GRU(
 # Create GRU-based value network
 value_network = EncoderGRUValueNetwork(
     gru_net=value_gru,
-    encoder=value_net_encoder)
+    encoder=value_net_encoder,
+    obs_dim=in_features)
 
 print("GRU Value Network initialized")
 
@@ -181,7 +182,7 @@ use_wandb = True
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
-        name=f"rl2-{task_name}",
+        name=f"rl2-{task_name}_encoder",
         config={
             # Training hyperparameters
             "gamma": gamma,

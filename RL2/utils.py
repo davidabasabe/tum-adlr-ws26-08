@@ -191,8 +191,6 @@ def discrete_determine_number_of_possible_actions(env):
     else:
         raise ValueError(f"Unsupported action space: {type(space)}")
 
-
-
 def determine_action_number(env):
     """
     Compute action dimension for RL² input using your helper functions.
@@ -211,5 +209,6 @@ def determine_action_number(env):
             act_dim = env.action_space.shape[0]
     
     return act_dim
+
 
 

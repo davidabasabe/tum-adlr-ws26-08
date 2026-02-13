@@ -15,7 +15,7 @@ sudo python3 install_gpu_driver.py
 
 then reboot, then check for nvidia-smi, and based on that get the pytorch that matches. (Script detects correct GPU, installs correct drivers, correct cuda toolkit for the specific linux distro)
 
-Sometime Vscode will have corrupted files, and won't connect after a reboot of the VM. then you need to ssh from terminal, rm -rf ~/.vscode-server, and then try to connect again from vscode. This will fix the connection trouble.
+Sometimes Vscode will have corrupted files, and won't connect after a reboot of the VM. then you need to ssh from terminal, rm -rf ~/.vscode-server, and then try to connect again from vscode. This will fix the connection trouble.
 
 To train something for a while on the VM but still be able to disconnect from the local computer, it is recommended to use tmux!
 
