@@ -58,9 +58,9 @@ value_optimizer_args = {
 }
 
 num_epochs = 10
-mini_batch_size = 20
+mini_batch_size = 1
 
-n_envs = 50  # Parallel environments per task
+n_envs = 1  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
@@ -105,8 +105,12 @@ task_factory = TaskFactory(
 
 # Sample one task to get observation/action space
 envs = task_factory.sample()
-obs_space = envs.single_observation_space
-act_space = envs.single_action_space
+
+obs_space = envs.observation_space
+act_space = envs.action_space
+
+#obs_space = envs.single_observation_space
+#act_space = envs.single_action_space
 
 if isinstance(act_space, gym.spaces.Discrete):  
     out_features = act_space.n
@@ -158,11 +162,11 @@ print("GRU Value Network initialized")
 ##         W&B CONFIGURATION         ##
 #######################################
 
-use_wandb = True
+use_wandb = False
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
-        name=f"rl2-{task_name}_UE_test",
+        name=f"rl2-{task_name}_last_mc_try?",
         config={
             # Training hyperparameters
             "gamma": gamma,

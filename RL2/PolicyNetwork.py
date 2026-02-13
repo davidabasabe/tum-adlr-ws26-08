@@ -449,11 +449,11 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             self.action_mean = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
                 self.layer_init(nn.Linear(gru_out_features, 256)),
                 nn.Tanh(),
-                nn.Dropout(0.2),
-                self.layer_init(nn.Linear(256, 128)),
+                nn.Dropout(0.1),
+                self.layer_init(nn.Linear(256, 256)),
                 nn.Tanh(),
-                nn.Dropout(0.2),
-                self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
+                nn.Dropout(0.1),
+                self.layer_init(nn.Linear(256, self.action_dimension), std=0.01),
             )
             
             self.log_std=nn.Sequential(
@@ -827,7 +827,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         obs = obs.to(device)
 
         # Track if single observation
-        single_obs = obs.ndim == 1
+        single_obs = obs.ndim == 1 or obs.shape[0] == 1
         if single_obs:
             obs = obs.unsqueeze(0)
 
@@ -839,7 +839,9 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             mi = epistemic_var.mean(dim=-1)
             mi = torch.log1p(mi)
             #mi = 0.5 * torch.log(epistemic_var + 1e-8).sum(dim=-1)  # (batch_size,)
-            mi = mi.squeeze(1) # Squeeze extra dim for 1 timestep (mi, T) -> T = 1 always
+
+            if len(mi.shape) > 1:
+                mi = mi.squeeze(1) # Squeeze extra dim for 1 timestep (mi, T) -> T = 1 always
 
         else:  # discrete
             # Entropy of mean predictive distribution
