@@ -569,10 +569,10 @@ class EncoderGRUPolicyNetwork(GRUPolicyNetwork):
         
         # 5. Re-concatenate
         # new_input shape: [N, (encoded_dim + meta_dim)]
-        new_input = torch.cat([encoded_obs, meta], dim=-1)
+        network_inputs_with_encoded_obs = torch.cat([encoded_obs, meta], dim=-1)
         
         # 6. Pass to the GRU logic in the parent class
-        return super().forward(new_input)
+        return super().forward(network_inputs_with_encoded_obs)
 
 
 
