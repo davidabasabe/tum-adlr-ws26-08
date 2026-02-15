@@ -39,11 +39,11 @@ gae_lambda = 0.95 # According to Octavio Pappalardo's implementation
 horizon = 500  # MetaWorld episodes are typically 500 steps
 iterations = 400
 clip_epsilon = 0.2
-entropy_coeff = 0.02 # Higher because of exponential weighing
+entropy_coeff = 0.005
 gradient_max_norm = 0.5
 trials = 6000  # Number of different tasks to sample (Octavio's does 5000 for ML10)
 episodes_per_trial = 10  # Episodes per task (adaptation opportunity) -> Octavio's does practically 9 eps
-tbptt_chunk_size = 600 
+tbptt_chunk_size = 750 
 
 # Optimizer arguments
 policy_optimizer_args = {
@@ -61,7 +61,7 @@ value_optimizer_args = {
 num_epochs = 10
 mini_batch_size = 15  # Octavio's
 
-n_envs = 30  # Parallel environments per task
+n_envs = 2  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
@@ -158,7 +158,7 @@ policy_network = EncoderGRUPolicyNetwork(
     gru_net=policy_gru,
     encoder=policy_encoder,
     obs_dim=in_features,
-    use_layer_norm=True
+    use_layer_norm=False
 )
 print("GRU Policy Network initialized")
 
@@ -174,7 +174,8 @@ value_gru = nn.GRU(
 value_network = EncoderGRUValueNetwork(
     gru_net=value_gru,
     encoder=value_net_encoder,
-    obs_dim=in_features)
+    obs_dim=in_features,
+    use_layer_norm=False)
 
 print("GRU Value Network initialized")
 
