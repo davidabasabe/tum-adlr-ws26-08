@@ -59,9 +59,9 @@ value_optimizer_args = {
 }
 
 num_epochs = 10
-mini_batch_size = 15  # Octavio's
+mini_batch_size = 10  # Octavio's
 
-n_envs = 2  # Parallel environments per task
+n_envs = 40  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
@@ -131,16 +131,16 @@ meta_inputs_dims = out_features + 2
 
 # Create encoders for policy and value networks
 policy_encoder = nn.Sequential(
-    nn.Linear(in_features, 256), 
+    nn.Linear(in_features, 128), 
     nn.ReLU(),
-    nn.Linear(256, 26),
+    nn.Linear(128, 26),
     nn.ReLU()
     ) 
 
 value_net_encoder = nn.Sequential(
-    nn.Linear(in_features, 256), 
+    nn.Linear(in_features, 128), 
     nn.ReLU(),
-    nn.Linear(256, 26),
+    nn.Linear(128, 26),
     nn.ReLU()
     ) 
 
