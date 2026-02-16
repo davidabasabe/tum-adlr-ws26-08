@@ -41,7 +41,7 @@ iterations = 400
 clip_epsilon = 0.2
 entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 6000  # Number of different tasks to sample (Octavio's does 5000 for ML10)
+trials = 40  # Number of different tasks to sample (Octavio's does 5000 for ML10)
 episodes_per_trial = 10  # Episodes per task (adaptation opportunity) -> Octavio's does practically 9 eps
 tbptt_chunk_size = 750 
 
@@ -133,20 +133,20 @@ meta_inputs_dims = out_features + 2
 policy_encoder = nn.Sequential(
     nn.Linear(in_features, 128), 
     nn.ReLU(),
-    nn.Linear(128, 26),
+    nn.Linear(256, 250),
     nn.ReLU()
     ) 
 
 value_net_encoder = nn.Sequential(
     nn.Linear(in_features, 128), 
     nn.ReLU(),
-    nn.Linear(128, 26),
+    nn.Linear(256, 250),
     nn.ReLU()
     ) 
 
 # Create GRU module for policy
 policy_gru = nn.GRU(
-    input_size= 26 + meta_inputs_dims,
+    input_size= 250 + meta_inputs_dims,
     hidden_size=hidden_size,
     num_layers=num_layers,
     batch_first=True
@@ -164,7 +164,7 @@ print("GRU Policy Network initialized")
 
 # Create GRU module for value network
 value_gru = nn.GRU(
-    input_size= 26 + meta_inputs_dims,
+    input_size= 250 + meta_inputs_dims,
     hidden_size=hidden_size,
     num_layers=num_layers,
     batch_first=True
@@ -187,7 +187,7 @@ use_wandb = True
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
-        name=f"rl2-{task_name}_encoder",
+        name=f"rl2-{task_name}_encoder_rew_norm",
         config={
             # Training hyperparameters
             "gamma": gamma,
