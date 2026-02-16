@@ -173,9 +173,34 @@ class GRUValueNetwork(BaseValueNetwork):
         return layer
 
 
-   
+class EncoderGRUValueNetwork(GRUValueNetwork):
+    def __init__(self, gru_net, encoder, obs_dim, use_layer_norm=True):
+        super().__init__(gru_net=gru_net, use_layer_norm=use_layer_norm)
+        self.encoder = encoder
+        self.obs_dim = obs_dim
+
+    def forward(self, network_inputs):
+        device = next(self.parameters()).device
+        if not torch.is_tensor(network_inputs):
+            network_inputs = np.array(network_inputs, dtype=np.float32)  # combine into one NumPy array
+            network_inputs = torch.from_numpy(network_inputs)
+        network_inputs = network_inputs.to(device)
+
+        #Assumption: Network Inputs is a concatenation in the RL2_network_input_creator style
+        # 3. Extract the components
+        # We take everything up to obs_dim as the observation
+        obs = network_inputs[..., :self.obs_dim]
+        meta = network_inputs[..., self.obs_dim:] # action, reward, done
         
+        # 4. Encode the observation
+        encoded_obs = self.encoder(obs)
+        
+        # 5. Re-concatenate
+        # new_input shape: [N, (encoded_dim + meta_dim)]
+        network_inputs_with_encoded_obs = torch.cat([encoded_obs, meta], dim=-1)
+        # 6. Pass to the GRU logic in the parent class
+        return super().forward(network_inputs_with_encoded_obs)
+
+
+
     
-
-
-        

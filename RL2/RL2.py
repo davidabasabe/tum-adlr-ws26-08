@@ -223,23 +223,23 @@ def RL2_training_loop(
         print(F"| extracting trial trajectory into trial_xyz's worked")
 
         # Normalise rewards per task (specific to RL² for ML10, ML45 - may need running normalisation in the future)
-        # env_means = tr_rewards.mean(axis=1, keepdims=True) # as rewards are (N, T, 1), calculates mean across T per N -> (N, 1, 1)
-        # rewards_target_mean = 0.1 # Every single task should have a similar scale of rewards around a set mean (value comes from Octavio)
-        # tr_rewards = (tr_rewards / (env_means + 1e-8)) * rewards_target_mean
+        env_means = tr_rewards.mean(axis=1, keepdims=True) # as rewards are (N, T, 1), calculates mean across T per N -> (N, 1, 1)
+        rewards_target_mean = 0.1 # Every single task should have a similar scale of rewards around a set mean (value comes from Octavio)
+        tr_rewards = (tr_rewards / (env_means + 1e-8)) * rewards_target_mean
 
-        with torch.no_grad():
-            # Compute mean and std per task (per env across timesteps)
-            tr_mi_mean = tr_mutual_information.mean(dim=1, keepdim=True)  # (N, 1)
-            tr_mi_std = tr_mutual_information.std(dim=1, keepdim=True)    # (N, 1)
-
-            tr_mi_normalised = (tr_mutual_information - tr_mi_mean) / (tr_mi_std + 1e-8)
+        #with torch.no_grad():
+        #    # Compute mean and std per task (per env across timesteps)
+        #    tr_mi_mean = tr_mutual_information.mean(dim=1, keepdim=True)  # (N, 1)
+        #    tr_mi_std = tr_mutual_information.std(dim=1, keepdim=True)    # (N, 1)
+#
+        #    tr_mi_normalised = (tr_mutual_information - tr_mi_mean) / (tr_mi_std + 1e-8)
 
             # Exponential annealing to encourage exploration at the beginning and then no rewards later to ecnourage exploitation
-            beta = 0.99
-            exp_beta = beta ** torch.arange(T, dtype=torch.float32).unsqueeze(0)  # (1, T)
+            #beta = 0.99
+            #exp_beta = beta ** torch.arange(T, dtype=torch.float32).unsqueeze(0)  # (1, T)
 
             # Weight MI exploration bonus with exponentially decaying weights
-            tr_mi_bonus = tr_mi_normalised * exp_beta.to(device) * 0.01
+            #tr_mi_bonus = tr_mi_normalised * exp_beta.to(device) * 0.01
 
             # Add MI reward bonus to normal trajectory rewards
             #tr_rewards = tr_rewards + tr_mi_bonus.unsqueeze(-1).to(device)

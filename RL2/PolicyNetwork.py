@@ -864,3 +864,38 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             mi = mi.squeeze(0)  # (1,) -> ()
 
         return mi
+    
+class EncoderGRUPolicyNetwork(GRUPolicyNetwork):
+    def __init__(self,
+                 action_space: gym.spaces,
+                 gru_net,
+                 encoder,
+                 obs_dim,
+                 use_layer_norm=True):
+        super().__init__(
+            gru_net=gru_net,
+            use_layer_norm=use_layer_norm,
+            action_space=action_space
+        )
+        # TODO: add assert statement that checks compatibility between output_size of encoder and input_size of policy_network
+        self.encoder = encoder
+        # 1. Store dimensions for slicing
+        self.obs_dim = obs_dim
+        self.meta_dim = self.action_dimension + 1 + 1 # +1 reward, +1 done
+
+    def forward(self, network_inputs):
+        #Assumption: Network Inputs is a concatenation in the RL2_network_input_creator style
+        # 3. Extract the components
+        # We take everything up to obs_dim as the observation
+        obs = network_inputs[..., :self.obs_dim]
+        meta = network_inputs[..., self.obs_dim:] # action, reward, done
+        
+        # 4. Encode the observation
+        encoded_obs = self.encoder(obs)
+        
+        # 5. Re-concatenate
+        # new_input shape: [N, (encoded_dim + meta_dim)]
+        network_inputs_with_encoded_obs = torch.cat([encoded_obs, meta], dim=-1)
+        
+        # 6. Pass to the GRU logic in the parent class
+        return super().forward(network_inputs_with_encoded_obs)
