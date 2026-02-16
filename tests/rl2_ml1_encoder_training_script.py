@@ -131,14 +131,14 @@ meta_inputs_dims = out_features + 2
 
 # Create encoders for policy and value networks
 policy_encoder = nn.Sequential(
-    nn.Linear(in_features, 128), 
+    nn.Linear(in_features, 256), 
     nn.ReLU(),
     nn.Linear(256, 250),
     nn.ReLU()
     ) 
 
 value_net_encoder = nn.Sequential(
-    nn.Linear(in_features, 128), 
+    nn.Linear(in_features, 256), 
     nn.ReLU(),
     nn.Linear(256, 250),
     nn.ReLU()
