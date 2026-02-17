@@ -6,8 +6,8 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import gymnasium as gym
 from RL2.TaskFactory import TaskSpec, TaskFactory
-from RL2.ValueNetwork import GRUValueNetwork
-from RL2.PolicyNetwork import GRUPolicyNetwork
+from RL2.ValueNetwork import EncoderGRUValueNetwork
+from RL2.PolicyNetwork import EncoderGRUPolicyNetwork
 from RL2.RL2 import RL2_training_loop, RL2_policy_input_creator
 from RL2.utils import determine_action_number, determine_action_type
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
@@ -30,16 +30,20 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 hidden_size = 256
 num_layers = 2
 
+val_hidden_size = 256
+val_num_layers = 2
+
 # RL² hyperparameters
 gamma = 0.995
 gae_lambda = 0.95
-horizon = 500  # MetaWorld episodes are typically 500 steps
+horizon = 500
 iterations = 250
 clip_epsilon = 0.2
 entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 200  # Number of different Rollouts to collect for updates
-episodes_per_trial = 9  # Episodes per task (adaptation opportunity)
+trials = 70
+episodes_per_trial = 10
+tbptt_chunk_size = 750
 
 # Optimizer arguments
 policy_optimizer_args = {
@@ -55,23 +59,21 @@ value_optimizer_args = {
 }
 
 num_epochs = 10
-mini_batch_size = 15
+mini_batch_size = 10
 
-n_envs = 30  # Parallel environments per task
+n_envs = 50
 
 # Evaluation Params
 eval_trials = 3
-eval_episodes_per_trial = 9
-evaluate_inside_distribution = False  # Set to False to test on held-out test tasks
+eval_episodes_per_trial = 10
+evaluate_inside_distribution = False
 
 ####################################################
 ##           ENV DISTRIBUTION CREATION            ##
 ####################################################
 
-# Sample MetaWorld ML10
 ml10 = metaworld.ML10()
 
-# Collect all training tasks from all 10 task types
 train_tasks = []
 test_tasks = []
 env_classes = {}
@@ -92,25 +94,22 @@ print(f"Task: ML10")
 print(f"Number of training task variations: {len(train_tasks)}")
 print(f"Number of test task variations: {len(test_tasks)}")
 
-# Create TaskSpec for each training task variation
 task_specs = []
 for task in train_tasks:
     task_specs.append(
         TaskSpec(
             env_ctor=env_classes[task],
-            kwargs={},  # No kwargs needed, task is set via set_task()
-            task=task,  # MetaWorld task object with specific goal
-            weight=1.0  # Equal probability for all task variations
+            kwargs={},
+            task=task,
+            weight=1.0
         )
     )
 
-# Create TaskFactory that will sample different goal positions
 task_factory = TaskFactory(
     task_specs=task_specs,
-    num_envs=n_envs,  # Vectorized copies of the same sampled task
+    num_envs=n_envs,
 )
 
-# Sample one task to get observation/action space
 envs = task_factory.sample()
 obs_space = envs.single_observation_space
 act_space = envs.single_action_space
@@ -120,11 +119,10 @@ if isinstance(act_space, gym.spaces.Discrete):
 else: 
     out_features = act_space.shape[0]
 
-# RL² network input: obs + prev_action + prev_reward + prev_done
 if isinstance(obs_space, gym.spaces.Discrete):
-    in_features = obs_space.n + out_features + 2
+    in_features = obs_space.n
 else:
-    in_features = obs_space.shape[0] + out_features + 2
+    in_features = obs_space.shape[0]
 
 print(f"Observation dim: {obs_space.shape[0]}")
 print(f"Action dim: {out_features}")
@@ -134,31 +132,51 @@ print(f"RL² network input dim: {in_features} (obs + prev_action + prev_reward +
 ##         NETWORK CREATION          ##
 #######################################
 
-# Create GRU module for policy
+meta_inputs_dims = out_features + 2
+
+policy_encoder = nn.Sequential(
+    nn.Linear(in_features, 256), 
+    nn.ReLU(),
+    nn.Linear(256, 250),
+    nn.ReLU()
+)
+
+value_net_encoder = nn.Sequential(
+    nn.Linear(in_features, 256), 
+    nn.ReLU(),
+    nn.Linear(256, 250),
+    nn.ReLU()
+)
+
 policy_gru = nn.GRU(
-    input_size=in_features,
+    input_size=250 + meta_inputs_dims,
     hidden_size=hidden_size,
     num_layers=num_layers,
     batch_first=True
 )
 
-# Create GRU-based policy network
-policy_network = GRUPolicyNetwork(
+policy_network = EncoderGRUPolicyNetwork(
     action_space=act_space,
     gru_net=policy_gru,
+    encoder=policy_encoder,
+    obs_dim=in_features,
+    use_layer_norm=False
 )
 print("GRU Policy Network initialized")
 
-# Create GRU module for value network
 value_gru = nn.GRU(
-    input_size=in_features,
+    input_size=250 + meta_inputs_dims,
     hidden_size=hidden_size,
     num_layers=num_layers,
     batch_first=True
 )
 
-# Create GRU-based value network
-value_network = GRUValueNetwork(gru_net=value_gru)
+value_network = EncoderGRUValueNetwork(
+    gru_net=value_gru,
+    encoder=value_net_encoder,
+    obs_dim=in_features,
+    use_layer_norm=False
+)
 print("GRU Value Network initialized")
 
 #######################################
@@ -169,9 +187,8 @@ use_wandb = True
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
-        name=f"rl2-ml10",
+        name=f"rl2-ml10_encoder",
         config={
-            # Training hyperparameters
             "gamma": gamma,
             "gae_lambda": gae_lambda,
             "horizon": horizon,
@@ -179,27 +196,20 @@ if use_wandb:
             "n_envs": n_envs,
             "trials": trials,
             "episodes_per_trial": episodes_per_trial,
-            
-            # Optimizer parameters
+            "Truncated BP through time chunk size": tbptt_chunk_size,
             "learning_rate": policy_optimizer_args["lr"],
             "mini_batch_size": mini_batch_size,
             "optimization_epochs": num_epochs,
-            
-            # Network architecture
             "hidden_size": hidden_size,
             "num_layers": num_layers,
             "network_type": "GRU",
-            
-            # Environment
             "env_name": "ML10",
             "num_task_variations": len(train_tasks),
-            
-            # PPO specific
             "clip_epsilon": clip_epsilon,
             "entropy_coeff": entropy_coeff,
             "gradient_max_norm": gradient_max_norm,
         },
-        tags=["RL2", "MetaWorld", "ML10", "Meta-Learning"],
+        tags=["RL2", "MetaWorld", "ML10", "Meta-Learning", "Encoder"],
         notes=f"RL² meta-learning on {len(train_tasks)} variations of ML10"
     )
 
@@ -239,7 +249,9 @@ try:
         policy_optimizer_args,
         value_optimizer_args, 
         device, 
-        use_wandb=use_wandb
+        use_wandb=use_wandb,
+        tbptt_chunk_size=tbptt_chunk_size,
+        track_successes=True
     )
             
 except KeyboardInterrupt:
@@ -248,7 +260,6 @@ finally:
     if use_wandb:
         wandb.finish()
     
-    # Save models
     timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
     directory = Path(f"models/metaworld_rl2_{timestamp}")
     directory.mkdir(parents=True, exist_ok=True)
@@ -282,17 +293,13 @@ try:
         print(f"\n{'='*50}")
         print(f"EVALUATION TRIAL {trial + 1}/{eval_trials}")
 
-        # Choose task distribution
         if evaluate_inside_distribution:
-            # Sample from training distribution
             print("Testing on IN-DISTRIBUTION task")
             eval_task = train_tasks[np.random.randint(len(train_tasks))]
         else:
-            # Out-of-distribution task (test set)
             print("Testing on OUT-OF-DISTRIBUTION task (test set)")
             eval_task = test_tasks[np.random.randint(len(test_tasks))]
 
-        # Create render environment
         env_cls = env_classes[eval_task]
         render_env = env_cls(render_mode="human")
         render_env.set_task(eval_task)
@@ -300,20 +307,17 @@ try:
         num_actions = determine_action_number(render_env)
         action_type = determine_action_type(render_env)
 
-        # Reset hidden state at the START of trial (NOT between episodes)
-        # This is key for RL² - hidden state persists across episodes in a trial
         policy_network.reset_hidden_state(batch_size=1, device=device)
 
         trial_episode_rewards = []
         trial_episode_successes = []
 
-        # Initialize previous action/reward/done for first step of first episode
         if isinstance(render_env.action_space, gym.spaces.Discrete):
             prev_actions = torch.zeros(1, num_actions).to(device)
-        else:  # continuous
+        else:
             prev_actions = torch.zeros(1, num_actions).to(device)
         prev_rewards = torch.zeros(1, 1).to(device)
-        prev_dones = torch.ones(1, 1).to(device)  # episode start signal
+        prev_dones = torch.ones(1, 1).to(device)
 
         for episode in range(eval_episodes_per_trial):
             obs, _ = render_env.reset()
@@ -321,39 +325,31 @@ try:
             episode_success = False
             done = False
 
-            # Convert obs to tensor
             obs = torch.from_numpy(obs).float().to(device)
 
-            # At episode start, set prev_dones to 1.0 to signal new episode
             prev_dones = torch.ones(1, 1).to(device)
 
             step_count = 0
             while not done and step_count < horizon:
-                # Construct RL² network input (obs + prev_action + prev_reward + prev_done)
                 network_input = RL2_policy_input_creator(
                     obs, prev_actions, prev_rewards, prev_dones, 
                     action_type, num_actions, device=device
                 )
 
-                # Get deterministic action
                 with torch.no_grad():
                     action = policy_network.get_deterministic_argmax_action(network_input)
 
-                # Step the environment
                 next_obs, reward, terminated, truncated, info = render_env.step(action)
                 episode_reward += reward
 
-                # Track success
                 if 'success' in info:
                     episode_success = episode_success or info['success']
 
                 done = terminated or truncated
                 step_count += 1
 
-                # Update obs for next iteration
                 obs = torch.from_numpy(next_obs).float().to(device)
 
-                # Convert action to tensor for next network input
                 if action_type == "continuous":
                     prev_actions = torch.from_numpy(action).float().unsqueeze(0).to(device)
                 else:
@@ -369,7 +365,6 @@ try:
             trial_episode_successes.append(episode_success)
             print(f"  Episode {episode + 1}/{eval_episodes_per_trial} - Reward: {episode_reward:.2f}, Success: {episode_success}")
 
-        # Trial statistics
         trial_mean_reward = np.mean(trial_episode_rewards)
         trial_std_reward = np.std(trial_episode_rewards)
         trial_success_rate = np.mean(trial_episode_successes)
@@ -383,7 +378,6 @@ try:
 
         render_env.close()
 
-    # Overall evaluation statistics
     print(f"\n{'='*50}")
     print(f"=== OVERALL EVALUATION RESULTS ===")
     print(f"{'='*50}")
@@ -405,7 +399,6 @@ try:
     print(f"  Worst trial mean: {np.min(trial_means):.2f}")
     print(f"  Mean success rate: {np.mean(trial_success_rates):.2%} ± {np.std(trial_success_rates):.2%}")
 
-    # Adaptation analysis (key metric for RL²!)
     first_episodes = [trial[0] for trial in all_trial_rewards]
     last_episodes = [trial[-1] for trial in all_trial_rewards]
 

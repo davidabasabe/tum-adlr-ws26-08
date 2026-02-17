@@ -106,7 +106,7 @@ print(f"Loaded RL² model from: {model_path}")
 eval_trials = 5
 eval_episodes_per_trial = 5
 horizon = 300
-evaluate_inside_distribution = False  # Set to False to test on held-out test tasks
+evaluate_inside_distribution = True  # Set to False to test on held-out test tasks
 render_visualization = True  # Set to False for faster evaluation without rendering
 
 #######################################
