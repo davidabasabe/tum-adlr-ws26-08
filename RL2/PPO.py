@@ -550,6 +550,11 @@ def PPO_update_networks(
         num_samples = N
         total_timesteps = T
 
+    lambda_n = N * T
+    p = policy.dropout_p
+    length_scale = 1.0
+    lambda_bayesian = (length_scale**2 * (1 - p)) / (2 * lambda_n)
+
     advantages = advantages.detach()
     old_log_probs = old_log_probs.detach()
 
@@ -644,8 +649,11 @@ def PPO_update_networks(
                 # entropy loss term for exploration
                 entropy_loss = entropies_chunk.mean()
 
+                # getting L2 regularisation
+                l2_reg = policy.get_l2_regularization() * lambda_bayesian
+
                 # compute loss ('-' because we maximize)
-                policy_loss = -pure_objectives.mean() - (entropy_coeff * entropy_loss)
+                policy_loss = -pure_objectives.mean() - (entropy_coeff * entropy_loss) + l2_reg
                 policy_optimizer.zero_grad()
                 policy_loss.backward()
                 torch.nn.utils.clip_grad_norm_(policy.parameters(), max_norm=gradient_max_norm)

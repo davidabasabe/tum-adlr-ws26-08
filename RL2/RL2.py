@@ -82,6 +82,9 @@ def RL2_training_loop(
         # For debugging purposes
         policy_hidden_states = []
 
+        # Keep a dropout mask for an entire trial
+        policy.refresh_dropout_masks(batch_size=batch_size, device=device)
+
         trial_mi_history = []
         trial_tau_k = None
 
