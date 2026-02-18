@@ -151,7 +151,7 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
 
 def build_optimizers(policy, value_network, 
                      policy_optimizer_args, value_optimizer_args,
-                     default_optimizer_cls=torch.optim.Adam
+                     default_optimizer_cls=torch.optim.AdamW
                      ):
     default_args = {"lr": 3e-4, "weight_decay": 0.0, "betas": (0.9, 0.999),}
     # Merge user args with defaults

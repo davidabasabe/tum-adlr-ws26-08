@@ -294,7 +294,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
 
         # Output layer
         if self.action_type == "continuous":
-            # self.action_mean = nn.Linear(gru_out_features, self.action_dimension) For simple envs like lunar lander
+            #self.action_mean = nn.Linear(gru_out_features, self.action_dimension) #For simple envs like lunar lander
 
             self.action_mean = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
                 self.layer_init(nn.Linear(gru_out_features, 128)),
@@ -308,6 +308,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
                 self.layer_init(nn.Linear(gru_out_features, 128)),
                 nn.Tanh(),
                 self.layer_init(nn.Linear(128, self.action_dimension), std=0.01) )
+            #self.log_std=nn.Parameter(torch.zeros(self.action_dimension))
         else:
             # self.action_logits = nn.Linear(gru_out_features, self.action_dimension) Simple envs
 
@@ -351,6 +352,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         if self.action_type == "continuous":
             mean = self.action_mean(out)
             std = torch.exp(self.log_std(out))
+            #std = torch.exp(self.log_std)
             dist = Normal(mean, std)
         else:
             logits = self.action_logits(out)

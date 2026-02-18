@@ -14,6 +14,7 @@ import torch
 import torch.nn as nn
 import numpy as np
 import metaworld
+import wandb
 
 #######################################
 ##         DEVICE & ENV SETUP        ##
@@ -104,10 +105,50 @@ print(f"Loaded RL² model from: {model_path}")
 #######################################
 
 eval_trials = 5
-eval_episodes_per_trial = 5
+eval_episodes_per_trial = 10
 horizon = 300
-evaluate_inside_distribution = True  # Set to False to test on held-out test tasks
-render_visualization = True  # Set to False for faster evaluation without rendering
+n_envs = 30
+evaluate_inside_distribution = False  # Set to False to test on held-out test tasks
+
+#######################################
+##      TASK FACTORY CREATION        ##
+#######################################
+
+eval_tasks = train_tasks if evaluate_inside_distribution else test_tasks
+
+eval_task_specs = []
+for task in eval_tasks:
+    eval_task_specs.append(
+        TaskSpec(
+            env_ctor=env_cls,
+            kwargs={},
+            task=task,
+            weight=1.0
+        )
+    )
+
+eval_task_factory = TaskFactory(
+    task_specs=eval_task_specs,
+    num_envs=n_envs,
+)
+
+#######################################
+##        WANDB INITIALIZATION       ##
+#######################################
+
+wandb.init(
+    project="metaworld-rl2-evaluation",
+    name=f"eval_{task_name}_{'in_dist' if evaluate_inside_distribution else 'ood'}_batch",
+    config={
+        "eval_trials": eval_trials,
+        "eval_episodes_per_trial": eval_episodes_per_trial,
+        "horizon": horizon,
+        "n_envs": n_envs,
+        "evaluate_inside_distribution": evaluate_inside_distribution,
+        "model_path": model_path,
+        "task_name": task_name,
+    }
+)
 
 #######################################
 ##          EVALUATION LOOP          ##
@@ -118,56 +159,48 @@ try:
     print(f"Trials: {eval_trials}")
     print(f"Episodes per trial: {eval_episodes_per_trial}")
     print(f"Horizon: {horizon}")
+    print(f"Num envs: {n_envs}")
     print(f"Distribution: {'IN-DISTRIBUTION' if evaluate_inside_distribution else 'OUT-OF-DISTRIBUTION'}")
     print("=" * 50)
 
     all_trial_rewards = []
     all_trial_successes = []
+    all_episode_rewards = []
+    all_episode_success_percentages = []
+    all_episode_steps = []
+
+    global_episode = 0  # monotonically increasing step counter for wandb
 
     for trial in range(eval_trials):
         print(f"\n{'='*50}")
         print(f"EVALUATION TRIAL {trial + 1}/{eval_trials}")
 
-        # Choose task distribution
-        if evaluate_inside_distribution:
-            # Sample from training distribution
-            print("Testing on IN-DISTRIBUTION task")
-            eval_task = train_tasks[np.random.randint(len(train_tasks))]
-        else:
-            # Out-of-distribution task (test set)
-            print("Testing on OUT-OF-DISTRIBUTION task (test set)")
-            eval_task = test_tasks[np.random.randint(len(test_tasks))]
+        # Sample a batch of tasks
+        current_env = eval_task_factory.sample()
 
-        # Create environment (with or without rendering)
-        if render_visualization:
-            render_env = env_cls(render_mode="human")
-        else:
-            render_env = env_cls()
-        render_env.set_task(eval_task)
-
-        num_actions = determine_action_number(render_env)
-        action_type = determine_action_type(render_env)
+        num_actions = determine_action_number(current_env)
+        action_type = determine_action_type(current_env)
 
         # CRITICAL FOR RL²: Reset hidden state at the START of trial (NOT between episodes)
         # This allows the agent to build up memory across episodes in the trial
-        policy_network.reset_hidden_state(batch_size=1, device=device)
+        policy_network.reset_hidden_state(batch_size=n_envs, device=device)
 
         trial_episode_rewards = []
-        trial_episode_successes = []
+        trial_episode_success_percentages = []
 
         # Initialize previous action/reward/done for first step of first episode
-        if isinstance(render_env.action_space, gym.spaces.Discrete):
-            prev_actions = torch.zeros(1, num_actions).to(device)
+        if isinstance(current_env.action_space, gym.spaces.Discrete):
+            prev_actions = torch.zeros(n_envs, num_actions).to(device)
         else:  # continuous
-            prev_actions = torch.zeros(1, num_actions).to(device)
-        prev_rewards = torch.zeros(1, 1).to(device)
-        prev_dones = torch.ones(1, 1).to(device)  # Signal trial start
+            prev_actions = torch.zeros(n_envs, num_actions).to(device)
+        prev_rewards = torch.zeros(n_envs, 1).to(device)
+        prev_dones = torch.ones(n_envs, 1).to(device)  # Signal trial start
 
         for episode in range(eval_episodes_per_trial):
-            obs, _ = render_env.reset()
-            episode_reward = 0
-            episode_success = False
-            done = False
+            obs, _ = current_env.reset()
+            episode_rewards = np.zeros(n_envs)
+            envs_ever_succeeded = np.zeros(n_envs, dtype=bool)
+            done = np.zeros(n_envs, dtype=bool)
 
             # Convert obs to tensor
             obs = torch.from_numpy(obs).float().to(device)
@@ -175,10 +208,10 @@ try:
             # At episode start (but NOT trial start after episode 0), 
             # set prev_dones to 1.0 to signal new episode
             if episode > 0:
-                prev_dones = torch.ones(1, 1).to(device)
+                prev_dones = torch.ones(n_envs, 1).to(device)
 
             step_count = 0
-            while not done and step_count < horizon:
+            while not done.all() and step_count < horizon:
                 # Construct RL² network input (obs + prev_action + prev_reward + prev_done)
                 network_input = RL2_policy_input_creator(
                     obs, prev_actions, prev_rewards, prev_dones, 
@@ -187,17 +220,18 @@ try:
 
                 # Get deterministic action (argmax policy for evaluation)
                 with torch.no_grad():
-                    action = policy_network.get_deterministic_argmax_action(network_input)
+                    actions = policy_network.get_deterministic_argmax_action(network_input)
 
                 # Step the environment
-                next_obs, reward, terminated, truncated, info = render_env.step(action)
-                episode_reward += reward
+                next_obs, rewards, terminateds, truncateds, infos = current_env.step(actions)
+                episode_rewards += rewards
 
                 # Track success
-                if 'success' in info:
-                    episode_success = episode_success or info['success']
+                if 'success' in infos:
+                    success_mask = np.array(infos['success']).astype(bool)
+                    envs_ever_succeeded |= success_mask
 
-                done = terminated or truncated
+                done = terminateds | truncateds
                 step_count += 1
 
                 # Update for next step
@@ -205,31 +239,45 @@ try:
 
                 # Convert action to tensor for next network input
                 if action_type == "continuous":
-                    prev_actions = torch.from_numpy(action).float().unsqueeze(0).to(device)
+                    prev_actions = torch.from_numpy(actions).float().to(device)
                 else:
-                    prev_actions = torch.zeros(1, num_actions).to(device)
-                    prev_actions[0, action] = 1.0
+                    prev_actions = torch.zeros(n_envs, num_actions).to(device)
+                    for i, action in enumerate(actions):
+                        prev_actions[i, action] = 1.0
 
-                prev_rewards = torch.tensor([[reward]], dtype=torch.float32).to(device)
-                prev_dones = torch.tensor([[float(done)]], dtype=torch.float32).to(device)
+                prev_rewards = torch.from_numpy(rewards).float().unsqueeze(1).to(device)
+                prev_dones = torch.from_numpy(done.astype(np.float32)).unsqueeze(1).to(device)
 
-                if render_visualization:
-                    render_env.render()
+            episode_mean_reward = np.mean(episode_rewards)
+            episode_success_percentage = envs_ever_succeeded.mean() * 100
 
-            trial_episode_rewards.append(episode_reward)
-            trial_episode_successes.append(episode_success)
-            print(f"  Episode {episode + 1}/{eval_episodes_per_trial} - Reward: {episode_reward:.2f}, Success: {episode_success}, Steps: {step_count}")
+            trial_episode_rewards.append(episode_mean_reward)
+            trial_episode_success_percentages.append(episode_success_percentage)
+            all_episode_rewards.append(episode_mean_reward)
+            all_episode_success_percentages.append(episode_success_percentage)
+            all_episode_steps.append(step_count)
+
+            print(f"  Episode {episode + 1}/{eval_episodes_per_trial} - Mean Reward: {episode_mean_reward:.2f}, Success: {episode_success_percentage:.1f}%, Steps: {step_count}")
+
+            wandb.log({
+                "episode_reward": episode_mean_reward,
+                "episode_success_percentage": episode_success_percentage,
+                "episode_steps": step_count,
+                "trial_number": trial + 1,
+                "episode_in_trial": episode + 1,
+            }, step=global_episode)
+            global_episode += 1
 
         # Trial statistics
         trial_mean_reward = np.mean(trial_episode_rewards)
         trial_std_reward = np.std(trial_episode_rewards)
-        trial_success_rate = np.mean(trial_episode_successes)
+        trial_mean_success = np.mean(trial_episode_success_percentages)
         all_trial_rewards.append(trial_episode_rewards)
-        all_trial_successes.append(trial_episode_successes)
+        all_trial_successes.append(trial_episode_success_percentages)
 
         print(f"\nTrial {trial + 1} Summary:")
         print(f"  Mean Reward: {trial_mean_reward:.2f} ± {trial_std_reward:.2f}")
-        print(f"  Success Rate: {trial_success_rate:.2%}")
+        print(f"  Success Rate: {trial_mean_success:.1f}%")
         print(f"  Adaptation: First episode = {trial_episode_rewards[0]:.2f}, Last episode = {trial_episode_rewards[-1]:.2f}")
         
         # Check if adaptation is happening
@@ -238,7 +286,7 @@ try:
         else:
             print(f"  ✗ No adaptation observed ({trial_episode_rewards[-1] - trial_episode_rewards[0]:.2f})")
 
-        render_env.close()
+        current_env.close()
 
     # Overall evaluation statistics
     print(f"\n{'='*50}")
@@ -250,28 +298,33 @@ try:
     trial_means = [np.mean(trial) for trial in all_trial_rewards]
     trial_success_rates = [np.mean(trial) for trial in all_trial_successes]
 
+    overall_mean = np.mean(all_rewards)
+    overall_std = np.std(all_rewards)
+    overall_success_rate = np.mean(all_successes)
+
     print(f"\nAcross all {eval_trials} trials:")
-    print(f"  Overall Mean Reward: {np.mean(all_rewards):.2f} ± {np.std(all_rewards):.2f}")
+    print(f"  Overall Mean Reward: {overall_mean:.2f} ± {overall_std:.2f}")
     print(f"  Overall Min Reward: {np.min(all_rewards):.2f}")
     print(f"  Overall Max Reward: {np.max(all_rewards):.2f}")
-    print(f"  Overall Success Rate: {np.mean(all_successes):.2%}")
+    print(f"  Overall Success Rate: {overall_success_rate:.1f}%")
 
     print(f"\nPer-trial statistics:")
     print(f"  Mean of trial means: {np.mean(trial_means):.2f} ± {np.std(trial_means):.2f}")
     print(f"  Best trial mean: {np.max(trial_means):.2f}")
     print(f"  Worst trial mean: {np.min(trial_means):.2f}")
-    print(f"  Mean success rate: {np.mean(trial_success_rates):.2%} ± {np.std(trial_success_rates):.2%}")
+    print(f"  Mean success rate: {np.mean(trial_success_rates):.1f}% ± {np.std(trial_success_rates):.1f}%")
 
     # Adaptation analysis (KEY RL² METRIC!)
     first_episodes = [trial[0] for trial in all_trial_rewards]
     last_episodes = [trial[-1] for trial in all_trial_rewards]
+    adaptation = np.mean(last_episodes) - np.mean(first_episodes)
 
     print(f"\n{'='*50}")
     print(f"=== ADAPTATION ANALYSIS (KEY RL² METRIC) ===")
     print(f"{'='*50}")
     print(f"  First episodes mean: {np.mean(first_episodes):.2f} ± {np.std(first_episodes):.2f}")
     print(f"  Last episodes mean: {np.mean(last_episodes):.2f} ± {np.std(last_episodes):.2f}")
-    print(f"  Average improvement: {np.mean(last_episodes) - np.mean(first_episodes):.2f}")
+    print(f"  Average improvement: {adaptation:.2f}")
     
     # Statistical significance
     improvement_per_trial = [trial[-1] - trial[0] for trial in all_trial_rewards]
@@ -291,6 +344,36 @@ try:
     print("Evaluation complete!")
     print(f"{'='*50}")
 
+    wandb.summary["overall_mean_reward"] = overall_mean
+    wandb.summary["overall_std_reward"] = overall_std
+    wandb.summary["min_reward"] = np.min(all_rewards)
+    wandb.summary["max_reward"] = np.max(all_rewards)
+    wandb.summary["mean_steps"] = np.mean(all_episode_steps)
+    wandb.summary["overall_success_rate"] = overall_success_rate
+    wandb.summary["adaptation_first_mean"] = np.mean(first_episodes)
+    wandb.summary["adaptation_last_mean"] = np.mean(last_episodes)
+    wandb.summary["adaptation_improvement"] = adaptation
+    wandb.summary["positive_adaptation_rate"] = positive_adaptations / eval_trials
+
+    summary_data = []
+    for i, (trial_rewards, trial_successes) in enumerate(zip(all_trial_rewards, all_trial_successes)):
+        summary_data.append([
+            i + 1,
+            np.mean(trial_rewards),
+            np.std(trial_rewards),
+            trial_rewards[0],
+            trial_rewards[-1],
+            trial_rewards[-1] - trial_rewards[0],
+            np.mean(trial_successes)
+        ])
+
+    wandb.log({"trial_summary": wandb.Table(
+        columns=["Trial", "Mean", "Std", "First", "Last", "Δ", "Success Rate (%)"],
+        data=summary_data
+    )})
+
+    print(f"\n✓ Complete! View results: {wandb.run.url}")
+
 except KeyboardInterrupt:
     print("\nEvaluation interrupted by user")
 except Exception as e:
@@ -298,5 +381,6 @@ except Exception as e:
     import traceback
     traceback.print_exc()
 finally:
-    if 'render_env' in locals():
-        render_env.close()
+    if 'current_env' in locals():
+        current_env.close()
+    wandb.finish()

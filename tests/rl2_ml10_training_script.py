@@ -48,13 +48,13 @@ tbptt_chunk_size = 750
 # Optimizer arguments
 policy_optimizer_args = {
     "lr": 5e-4,
-    "weight_decay": 0.0,
+    "weight_decay": 1e-4,
     "betas": (0.9, 0.999)
 }
 
 value_optimizer_args = {
     "lr": 5e-4,
-    "weight_decay": 0.0,
+    "weight_decay": 1e-4,
     "betas": (0.9, 0.999)
 }
 
@@ -120,9 +120,9 @@ else:
     out_features = act_space.shape[0]
 
 if isinstance(obs_space, gym.spaces.Discrete):
-    in_features = obs_space.n
+    in_features = obs_space.n #+ out_features + 2
 else:
-    in_features = obs_space.shape[0]
+    in_features = obs_space.shape[0]# + out_features + 2
 
 print(f"Observation dim: {obs_space.shape[0]}")
 print(f"Action dim: {out_features}")
@@ -134,27 +134,30 @@ print(f"RL² network input dim: {in_features} (obs + prev_action + prev_reward +
 
 meta_inputs_dims = out_features + 2
 
+# Create encoders for policy and value networks
 policy_encoder = nn.Sequential(
     nn.Linear(in_features, 256), 
     nn.ReLU(),
     nn.Linear(256, 250),
     nn.ReLU()
-)
+    ) 
 
 value_net_encoder = nn.Sequential(
     nn.Linear(in_features, 256), 
     nn.ReLU(),
     nn.Linear(256, 250),
     nn.ReLU()
-)
+    ) 
 
+# Create GRU module for policy
 policy_gru = nn.GRU(
-    input_size=250 + meta_inputs_dims,
+    input_size= 250 + meta_inputs_dims,
     hidden_size=hidden_size,
     num_layers=num_layers,
     batch_first=True
 )
 
+# Create GRU-based policy network
 policy_network = EncoderGRUPolicyNetwork(
     action_space=act_space,
     gru_net=policy_gru,
@@ -165,18 +168,19 @@ policy_network = EncoderGRUPolicyNetwork(
 print("GRU Policy Network initialized")
 
 value_gru = nn.GRU(
-    input_size=250 + meta_inputs_dims,
+    input_size= 250 + meta_inputs_dims,
     hidden_size=hidden_size,
     num_layers=num_layers,
     batch_first=True
 )
 
+# Create GRU-based value network
 value_network = EncoderGRUValueNetwork(
     gru_net=value_gru,
     encoder=value_net_encoder,
     obs_dim=in_features,
-    use_layer_norm=False
-)
+    use_layer_norm=False)
+
 print("GRU Value Network initialized")
 
 #######################################
