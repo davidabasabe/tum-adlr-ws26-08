@@ -12,6 +12,7 @@ import torch.nn as nn
 import numpy as np
 from pathlib import Path
 import metaworld
+import random
 
 #######################################
 ##         DEVICE & ENV SETUP        ##
@@ -25,14 +26,24 @@ mt1 = metaworld.MT1('pick-place-v3')
 
 task_name = 'pick-place-v3'
 env_cls = mt1.train_classes[task_name]
-train_tasks = [task for task in mt1.train_tasks]
+all_tasks = [task for task in mt1.train_tasks]
+
+NUM_TEST_TASKS = 10  # Hold out at least 10 tasks for testing
+
+# Shuffle once with a fixed seed for reproducibility
+rng = random.Random(42)
+shuffled_tasks = all_tasks.copy()
+rng.shuffle(shuffled_tasks)
+
+test_tasks  = shuffled_tasks[:NUM_TEST_TASKS]   # Never seen during training
+train_tasks = shuffled_tasks[NUM_TEST_TASKS:]   # Used only for training
 
 print(f"Task: {task_name}")
 print(f"Number of training task variations: {len(train_tasks)}")
 
 # Get observation and action space dimensions
 single_env = env_cls()
-single_env.set_task(train_tasks[0])
+single_env.set_task(test_tasks[0])
 obs_space = single_env.observation_space
 act_space = single_env.action_space
 
@@ -79,7 +90,7 @@ print("GRU Policy Network initialized")
 #######################################
 
 # Update this path to your trained model
-model_path = "models/metaworld_mt1_TIMESTAMP/metaworld_mt1_pick-place-v3_ppo_policy.pth"
+model_path = "models/metaworld_mt1_rnn/metaworld_mt1_pick-place-v3_ppo_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))
@@ -95,15 +106,15 @@ print(f"Loaded model from: {model_path}")
 print("\n=== Starting Evaluation on Multiple Task Variations ===")
 
 eval_episodes_per_task = 1
-num_tasks_to_eval = min(10, len(train_tasks))  # Evaluate on up to 10 different task variations
-horizon = 500
+num_tasks_to_eval = min(10, len(test_tasks))  # Evaluate on up to 10 different task variations
+horizon = 200
 
 all_rewards = []
 all_successes = []
 
 try:
     for task_idx in range(num_tasks_to_eval):
-        task = train_tasks[task_idx]
+        task = test_tasks[task_idx]
         print(f"\n{'='*50}")
         print(f"Evaluating on task variation {task_idx + 1}/{num_tasks_to_eval}")
         

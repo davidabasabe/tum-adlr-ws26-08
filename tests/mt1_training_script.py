@@ -6,8 +6,8 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import gymnasium as gym
 from RL2.PPO import PPO_training_loop
-from RL2.ValueNetwork import GRUValueNetwork
-from RL2.PolicyNetwork import GRUPolicyNetwork
+from RL2.ValueNetwork import EncoderGRUValueNetwork
+from RL2.PolicyNetwork import EncoderGRUPolicyNetwork
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 import torch
 import torch.nn as nn
@@ -61,7 +61,7 @@ assert set(map(id, train_tasks)).isdisjoint(set(map(id, test_tasks))), \
 ##        VECTORISED ENVS            ##
 #######################################
 
-n_envs = 50
+n_envs = 60
 
 def make_env():
     """Factory function: samples only from TRAIN tasks."""
@@ -94,32 +94,74 @@ val_hidden_size = 256
 val_num_layers  = 2
 
 gamma              = 0.995
-gae_lambda         = 0.95
+gae_lambda         = 0.99
 horizon            = 500
 iterations         = 400
 clip_epsilon       = 0.2
 entropy_coeff      = 0.005
 gradient_max_norm  = 0.5
-tbptt_chunk_size   = 750
+tbptt_chunk_size   = 100
 
 policy_optimizer_args = {"lr": 5e-4, "weight_decay": 0.0, "betas": (0.9, 0.999)}
 value_optimizer_args  = {"lr": 5e-4, "weight_decay": 0.0, "betas": (0.9, 0.999)}
 
 num_epochs      = 10
-mini_batch_size = 40
+mini_batch_size = 20
 
 #######################################
 ##         NETWORK CREATION          ##
 #######################################
 
-policy_gru = nn.GRU(input_size=in_features, hidden_size=hidden_size,
-                    num_layers=num_layers, batch_first=True)
-policy_network = GRUPolicyNetwork(action_space=act_space, gru_net=policy_gru)
+meta_inputs_dims = out_features + 2
+
+# Create encoders for policy and value networks
+policy_encoder = nn.Sequential(
+    nn.Linear(in_features, 256), 
+    nn.ReLU(),
+    nn.Linear(256, 256),
+    nn.ReLU()
+    ) 
+
+value_net_encoder = nn.Sequential(
+    nn.Linear(in_features, 256), 
+    nn.ReLU(),
+    nn.Linear(256, 256),
+    nn.ReLU()
+    ) 
+
+# Create GRU module for policy
+policy_gru = nn.GRU(
+    input_size= 256,
+    hidden_size=hidden_size,
+    num_layers=num_layers,
+    batch_first=True
+)
+
+# Create GRU-based policy network
+policy_network = EncoderGRUPolicyNetwork(
+    action_space=act_space,
+    gru_net=policy_gru,
+    encoder=policy_encoder,
+    obs_dim=in_features,
+    use_layer_norm=False
+)
 print("GRU Policy Network initialized")
 
-value_gru = nn.GRU(input_size=in_features, hidden_size=val_hidden_size,
-                   num_layers=val_num_layers, batch_first=True)
-value_network = GRUValueNetwork(gru_net=value_gru)
+# Create GRU module for value network
+value_gru = nn.GRU(
+    input_size= 256,
+    hidden_size=hidden_size,
+    num_layers=num_layers,
+    batch_first=True
+)
+
+# Create GRU-based value network
+value_network = EncoderGRUValueNetwork(
+    gru_net=value_gru,
+    encoder=value_net_encoder,
+    obs_dim=in_features,
+    use_layer_norm=False)
+
 print("GRU Value Network initialized")
 
 #######################################
