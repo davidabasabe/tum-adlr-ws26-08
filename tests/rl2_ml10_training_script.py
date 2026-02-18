@@ -6,8 +6,8 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import gymnasium as gym
 from RL2.TaskFactory import TaskSpec, TaskFactory
-from RL2.ValueNetwork import GRUValueNetwork
-from RL2.PolicyNetwork import GRUPolicyNetwork
+from RL2.ValueNetwork import EncoderGRUValueNetwork
+from RL2.PolicyNetwork import EncoderGRUPolicyNetwork
 from RL2.RL2 import RL2_training_loop, RL2_policy_input_creator
 from RL2.utils import determine_action_number, determine_action_type
 from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
@@ -38,26 +38,27 @@ iterations = 250
 clip_epsilon = 0.2
 entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 2500  # Number of different tasks to sample
-episodes_per_trial = 5  # Episodes per task (adaptation opportunity)
+trials = 500  # Number of different tasks to sample
+episodes_per_trial = 10  # Episodes per task (adaptation opportunity)
+tbptt_chunk_size = 100
 
 # Optimizer arguments
 policy_optimizer_args = {
-    "lr": 3e-4,
+    "lr": 5e-4,
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
 value_optimizer_args = {
-    "lr": 3e-4,
+    "lr": 5e-4,
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
-num_epochs = 3
-mini_batch_size = 5
+num_epochs = 10
+mini_batch_size = 10
 
-n_envs = 15  # Parallel environments per task
+n_envs = 50  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
@@ -122,9 +123,9 @@ else:
 
 # RL² network input: obs + prev_action + prev_reward + prev_done
 if isinstance(obs_space, gym.spaces.Discrete):
-    in_features = obs_space.n + out_features + 2
+    in_features = obs_space.n# + out_features + 2
 else:
-    in_features = obs_space.shape[0] + out_features + 2
+    in_features = obs_space.shape[0]# + out_features + 2
 
 print(f"Observation dim: {obs_space.shape[0]}")
 print(f"Action dim: {out_features}")
@@ -134,31 +135,56 @@ print(f"RL² network input dim: {in_features} (obs + prev_action + prev_reward +
 ##         NETWORK CREATION          ##
 #######################################
 
+meta_inputs_dims = out_features + 2
+
+# Create encoders for policy and value networks
+policy_encoder = nn.Sequential(
+    nn.Linear(in_features, 256), 
+    nn.ReLU(),
+    nn.Linear(256, 250),
+    nn.ReLU()
+    ) 
+
+value_net_encoder = nn.Sequential(
+    nn.Linear(in_features, 256), 
+    nn.ReLU(),
+    nn.Linear(256, 250),
+    nn.ReLU()
+    ) 
+
 # Create GRU module for policy
 policy_gru = nn.GRU(
-    input_size=in_features,
+    input_size= 250 + meta_inputs_dims,
     hidden_size=hidden_size,
     num_layers=num_layers,
     batch_first=True
 )
 
 # Create GRU-based policy network
-policy_network = GRUPolicyNetwork(
+policy_network = EncoderGRUPolicyNetwork(
     action_space=act_space,
     gru_net=policy_gru,
+    encoder=policy_encoder,
+    obs_dim=in_features,
+    use_layer_norm=False
 )
 print("GRU Policy Network initialized")
 
 # Create GRU module for value network
 value_gru = nn.GRU(
-    input_size=in_features,
+    input_size= 250 + meta_inputs_dims,
     hidden_size=hidden_size,
     num_layers=num_layers,
     batch_first=True
 )
 
 # Create GRU-based value network
-value_network = GRUValueNetwork(gru_net=value_gru)
+value_network = EncoderGRUValueNetwork(
+    gru_net=value_gru,
+    encoder=value_net_encoder,
+    obs_dim=in_features,
+    use_layer_norm=False)
+
 print("GRU Value Network initialized")
 
 #######################################
@@ -169,7 +195,7 @@ use_wandb = True
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
-        name=f"rl2-ml10",
+        name=f"rl2-ml10_mc",
         config={
             # Training hyperparameters
             "gamma": gamma,
@@ -239,7 +265,8 @@ try:
         policy_optimizer_args,
         value_optimizer_args, 
         device, 
-        use_wandb=use_wandb
+        use_wandb=use_wandb,
+        tbptt_chunk_size=tbptt_chunk_size
     )
             
 except KeyboardInterrupt:

@@ -552,7 +552,7 @@ def PPO_update_networks(
 
     lambda_n = N * T
     p = policy.dropout_p
-    length_scale = 1.0
+    length_scale = 10.0
     lambda_bayesian = (length_scale**2 * (1 - p)) / (2 * lambda_n)
 
     advantages = advantages.detach()

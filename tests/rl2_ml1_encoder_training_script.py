@@ -41,7 +41,7 @@ iterations = 400
 clip_epsilon = 0.2
 entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 40  # Number of different tasks to sample (Octavio's does 5000 for ML10)
+trials = 100  # Number of different tasks to sample (Octavio's does 5000 for ML10)
 episodes_per_trial = 10  # Episodes per task (adaptation opportunity) -> Octavio's does practically 9 eps
 tbptt_chunk_size = 750 
 
