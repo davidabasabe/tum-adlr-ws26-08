@@ -33,6 +33,38 @@ def RL2_training_loop(
         # "inner Policy is optimized by standard off the shelf algo" (i.e. PPO)
         # "variance reduction of policy gradient with: baseline (RNN with GRU building blocks) and GAE (lambda-averaged-bellman operator)"
 ):
+    '''
+    Main RL² (RL-squared) training loop. Implements meta-reinforcement learning where a recurrent policy
+    (GRU-based) learns to adapt to new tasks within a trial by retaining hidden state across episodes.
+    The policy is optimized using PPO over entire trials rather than individual episodes, allowing it to
+    learn exploration/exploitation strategies across episode boundaries.
+
+    At each trial, a new MDP is sampled from the task distribution. The policy and value network hidden
+    states are reset only at trial boundaries (not between episodes), enabling the recurrent network to
+    accumulate context across episodes. After all episodes in a trial are collected, PPO updates are
+    performed treating the full trial trajectory as a single sequence.
+
+    Args:
+        policy (GRUPolicyNetwork): The recurrent policy network to be trained.
+        value_network (GRUValueNetwork): The recurrent value/baseline network for GAE computation.
+        MDP_sampler (TaskFactory): Task factory that samples a new MDP/environment per trial.
+        trials (int): Total number of trials (meta-episodes) to train for.
+        episodes_per_trial (int): Number of episodes to run per trial before performing a PPO update.
+        horizon (int): Maximum number of timesteps per episode.
+        gamma (float): Discount factor for reward computation.
+        gae_lambda (float): Lambda parameter for Generalised Advantage Estimation (GAE).
+        num_epochs (int): Number of PPO update epochs per trial.
+        clip_epsilon (float): PPO clipping parameter for the policy ratio.
+        mini_batch_size (int): Mini-batch size for PPO updates.
+        entropy_coeff (float): Coefficient for the entropy bonus in the PPO loss.
+        gradient_max_norm (float): Maximum norm for gradient clipping.
+        policy_optimizer_args (dict): Keyword arguments passed to the policy optimizer (e.g. lr). Defaults to {}.
+        value_optimizer_args (dict): Keyword arguments passed to the value network optimizer (e.g. lr). Defaults to {}.
+        device (torch.device): Device to run training on. Defaults to CUDA if available, else CPU.
+        use_wandb (bool): Whether to log metrics to Weights & Biases. Defaults to False.
+        tbptt_chunk_size (int): Chunk size for Truncated Backpropagation Through Time (TBPTT) during PPO updates. Defaults to 100.
+        track_successes (bool): Whether to track and log per-episode success rates (requires 'success' key in env info). Defaults to False.
+    '''
     
     policy=policy.to(device)
     value_network=value_network.to(device)
@@ -235,6 +267,18 @@ def rl2_compute_advantages_and_returns(value_network, rewards, gamma, gae_lambda
     are looking to maximise discounted rewards over an entire trial, and masking the terminateds/dones between episodes can break
     the inter-episode learning. Only the advantages and next values at the final timestep of the entire trial have to be zeroed out
     as a signal that the trial has ended. Implemented according to Lucas Lingle's PyTorch RL² implementation.
+
+    Args:
+        value_network (GRUValueNetwork): The recurrent value network used to estimate state values.
+        rewards (torch.Tensor): Reward tensor of shape (N, T, 1), where N is the number of environments and T is the total trial timesteps.
+        gamma (float): Discount factor for future rewards.
+        gae_lambda (float): Lambda parameter for Generalised Advantage Estimation (GAE).
+        network_inputs (torch.Tensor): Full sequence of policy/value network inputs for the trial, of shape (N, T, input_dim).
+        device (torch.device): Device on which computations are performed.
+
+    Returns:
+        advantages (torch.Tensor): Computed GAE advantages of shape (N, T, 1), detached from the computation graph.
+        returns (torch.Tensor): Computed returns (advantages + values) of shape (N, T, 1), detached from the computation graph.
     '''
 
     N, T, _ = rewards.shape
@@ -357,5 +401,3 @@ def RL2_policy_input_creator(next_obs, prev_action, prev_reward, prev_done, acti
     network_input = network_input.squeeze(1)
     network_input = network_input.to(device)
     return network_input
-
-

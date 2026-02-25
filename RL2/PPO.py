@@ -24,6 +24,17 @@ def check_ppo_arguments(
         value_network: BaseValueNetwork
         ):
     
+    '''
+    Validates that the arguments passed to the PPO training loop are of the correct types.
+    Prints the action number of the environment and the action dimension of the policy for
+    manual verification.
+
+    Args:
+        env (gym.Env): The environment to validate. Must be a gym.Env, SyncVectorEnv, or AsyncVectorEnv.
+        policy (BasePolicyNetwork): The policy network to validate. Must be a BasePolicyNetwork instance.
+        value_network (BaseValueNetwork): The value network to validate. Must be a BaseValueNetwork instance.
+    '''
+    
     assert isinstance(env, (gym.Env,  AsyncVectorEnv, SyncVectorEnv)), \
     f"Expected env to be gym.Env, SyncVectorEnv, or AsyncVectorEnv, but got {type(env).__name__}"
     assert isinstance(policy, BasePolicyNetwork), f"Expected policy to be AbstractPolicyNetwork, but got {type(policy).__name__}"
@@ -54,6 +65,38 @@ def PPO_training_loop(
         device=torch.device("cuda" if torch.cuda.is_available() else "cpu"),
         use_wandb : bool = False,
         ):
+    
+    '''
+    Standard PPO training loop for single-task reinforcement learning. Collects a trajectory
+    by running the policy in the environment for one episode per iteration, computes GAE
+    advantages and returns, and then updates the policy and value networks using the PPO
+    clipped objective.
+
+    Args:
+        env (gym.Env): The environment to train in. Supports single and vectorised environments.
+        policy (BasePolicyNetwork): The policy network to be trained.
+        value_network (BaseValueNetwork): The value network used for advantage estimation.
+        networks_are_recurrent (bool): Whether the policy and value networks are recurrent (GRU-based).
+            If True, hidden states are reset at the start of each episode and TBPTT is used during updates.
+        horizon (int): Maximum number of timesteps to run per episode.
+        clip_epsilon (float): PPO clipping parameter for the policy ratio.
+        num_epochs (int): Number of PPO update epochs per iteration.
+        mini_batch_size (int): Mini-batch size for PPO updates.
+        entropy_coeff (float): Coefficient for the entropy bonus in the PPO loss.
+        gradient_max_norm (float): Maximum norm for gradient clipping.
+        gamma (float): Discount factor for reward computation.
+        gae_lambda (float): Lambda parameter for Generalised Advantage Estimation (GAE).
+        network_input_creator (callable): Function that constructs the network input from observations
+            and auxiliary information (previous action, reward, done). For vanilla PPO this should
+            simply return the observation.
+        iterations (int): Total number of training iterations to run.
+        tbptt_chunk_size (int): Chunk size for Truncated Backpropagation Through Time (TBPTT).
+            Only used when networks_are_recurrent is True. Defaults to 100.
+        policy_optimizer_args (dict): Keyword arguments passed to the policy optimizer (e.g. lr). Defaults to None.
+        value_optimizer_args (dict): Keyword arguments passed to the value network optimizer (e.g. lr). Defaults to None.
+        device (torch.device): Device to run training on. Defaults to CUDA if available, else CPU.
+        use_wandb (bool): Whether to log metrics to Weights & Biases. Defaults to False.
+    '''
     
     # Check for proper input arguments before proceeding
     check_ppo_arguments(env=env, policy=policy, value_network=value_network)
@@ -115,6 +158,31 @@ def run_policy_in_env(
         network_input_creator,
         prev_network_input=None,
         device="cpu"):
+    
+    '''
+    Runs the policy in the environment for up to horizon timesteps, collecting a full trajectory.
+    Handles both single and vectorised environments. Tracks per-episode returns, correctly
+    resetting running reward accumulators when environments terminate early.
+
+    Args:
+        policy (BasePolicyNetwork): The policy network used to sample actions.
+        env (gym.Env): The environment to run the policy in. Supports single and vectorised environments.
+        horizon (int): Maximum number of timesteps to run per episode.
+        start_obs: Initial observation returned by env.reset(), of shape [obs_dim] or [N, obs_dim].
+        network_input_creator (callable): Function that constructs the network input from the current
+            observation and auxiliary information (previous action, reward, done).
+        prev_network_input (torch.Tensor or None): Optional previous network input for continuing
+            a trajectory across episodes (used in RL²). If None, inputs are initialised from zeros.
+            Defaults to None.
+        device (str or torch.device): Device to run computations on. Defaults to "cpu".
+
+    Returns:
+        trajectories (dict): Dictionary containing lists of per-timestep trajectory data with keys:
+            "obs", "reward", "action", "next_obs", "terminated", "truncated", "info", "log_prob",
+            and "network_inputs" (length T+1 to accommodate current and next inputs for GAE).
+        observation_metrics (dict): Dictionary of episode-level reward statistics with keys:
+            "Mean Rewards", "Max Rewards", "Min Rewards", "Std Rewards".
+    '''
     
     # Initialise episode trajectories buffer
     trajectories = {
@@ -266,6 +334,28 @@ def compute_advantages_and_returns(
         device
     ):
 
+    '''
+    Computes GAE advantages and returns for standard PPO. Unlike the RL² variant, episode
+    terminations and truncations are used to mask the GAE computation between episodes,
+    ensuring that value bootstrapping does not bleed across episode boundaries within a rollout.
+
+    Args:
+        value_network (BaseValueNetwork): The value network used to estimate state values.
+        rewards (torch.Tensor): Reward tensor of shape (N, T, 1), where N is the number of
+            environments and T is the number of timesteps.
+        terminateds (torch.Tensor): Boolean tensor of shape (N, T, 1) indicating terminal transitions.
+        truncateds (torch.Tensor): Boolean tensor of shape (N, T, 1) indicating truncated transitions.
+        gamma (float): Discount factor for future rewards.
+        gae_lambda (float): Lambda parameter for Generalised Advantage Estimation (GAE).
+        network_inputs (torch.Tensor): Full sequence of network inputs of shape (N, T+1, input_dim),
+            including the next-step input at the final position for bootstrapping.
+        device (torch.device): Device on which computations are performed.
+
+    Returns:
+        advantages (torch.Tensor): Computed GAE advantages of shape (N, T, 1), detached from the computation graph.
+        returns (torch.Tensor): Computed returns (advantages + values) of shape (N, T, 1), detached from the computation graph.
+    '''
+
     N, T, _ = rewards.shape
     dones = terminateds | truncateds  # [N, T, 1]
 
@@ -330,6 +420,43 @@ def PPO_update_networks(
         gradient_max_norm: float,
         tbptt_chunk_size: int = 100,
         ):
+    
+    '''
+    Performs PPO network updates for both the policy and value networks over multiple epochs.
+    Supports both feedforward and recurrent networks. For feedforward networks, all timesteps
+    are flattened and batched randomly. For recurrent networks, full trajectories are batched
+    along the environment dimension and Truncated Backpropagation Through Time (TBPTT) is used
+    to process sequences in chunks.
+
+    Args:
+        policy (BasePolicyNetwork): The policy network to be updated.
+        value_network (BaseValueNetwork): The value network to be updated.
+        policy_optimizer (torch.optim.Optimizer): Optimizer for the policy network.
+        value_optimizer (torch.optim.Optimizer): Optimizer for the value network.
+        num_epochs (int): Number of PPO update epochs to perform over the collected data.
+        network_inputs (torch.Tensor): Network input tensor of shape (N, T+1, input_dim). The last
+            timestep is excluded before updates as it is only used for GAE bootstrapping.
+        actions (torch.Tensor): Collected actions of shape (N, T) for discrete or (N, T, act_dim)
+            for continuous action spaces.
+        old_log_probs (torch.Tensor): Log probabilities of actions under the behaviour policy,
+            of shape (N, T) or (N, T, 1).
+        advantages (torch.Tensor): GAE advantages of shape (N, T, 1).
+        returns (torch.Tensor): Target returns for the value network of shape (N, T, 1).
+        networks_are_recurrent (bool): Whether the networks are recurrent. Determines batching
+            strategy and whether TBPTT is applied.
+        action_type (str): Either "discrete" or "continuous".
+        clip_epsilon (float): PPO clipping parameter for the policy ratio.
+        mini_batch_size (int): Number of samples (environments for recurrent, timesteps for
+            feedforward) per mini-batch.
+        entropy_coeff (float): Coefficient for the entropy bonus in the policy loss.
+        gradient_max_norm (float): Maximum norm for gradient clipping applied to both networks.
+        tbptt_chunk_size (int): Number of timesteps per TBPTT chunk. Only used when
+            networks_are_recurrent is True. Defaults to 100.
+
+    Returns:
+        training_metrics (dict): Dictionary of mean training statistics over all epochs and
+            mini-batches with keys: "Policy Loss", "Value Loss", "Entropy", "Approx KL Divergence".
+    '''
     
     # Normalise advantages globally
     advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8) 
@@ -515,8 +642,3 @@ def PPO_update_networks(
     }
 
     return training_metrics
-
-
-
-
-    

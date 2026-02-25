@@ -16,6 +16,7 @@ from RL2.utils import determine_action_number
 import metaworld
 import gymnasium as gym
 from RL2.TaskFactory import TaskFactory, TaskSpec
+
 num_envs = 2
 horizon=2
 num_epochs = 2

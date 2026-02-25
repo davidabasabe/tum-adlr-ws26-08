@@ -3,6 +3,32 @@ import numpy as np
 import gymnasium as gym
 
 def extract_and_make_tensor(trajectories, device, action_type: str):
+    '''
+    Converts a raw trajectory dictionary (collected by run_policy_in_env) into properly shaped
+    and typed tensors ready for use in network updates. All output tensors follow the (N, T, D)
+    convention, where N is the number of environments, T is the number of timesteps, and D is
+    the feature dimension. Scalar quantities (rewards, log probs, terminated, truncated) are
+    shaped (N, T, 1), discrete actions are shaped (N, T), and continuous actions are (N, T, act_dim).
+
+    Args:
+        trajectories (dict): Dictionary of trajectory lists as returned by run_policy_in_env,
+            with keys: "obs", "next_obs", "action", "reward", "terminated", "truncated",
+            "log_prob", "network_inputs", "info".
+        device (torch.device): Device to place the output tensors on.
+        action_type (str): Either "discrete" or "continuous", determines action tensor dtype and shape.
+
+    Returns:
+        tuple:
+            - obs (torch.Tensor): Observations of shape (N, T, obs_dim).
+            - actions (torch.Tensor): Actions of shape (N, T) for discrete or (N, T, act_dim) for continuous.
+            - rewards (torch.Tensor): Rewards of shape (N, T, 1).
+            - next_obs (torch.Tensor): Next observations of shape (N, T, obs_dim).
+            - terminateds (torch.Tensor): Terminal flags of shape (N, T, 1), dtype bool.
+            - truncateds (torch.Tensor): Truncation flags of shape (N, T, 1), dtype bool.
+            - infos (list): Raw info dicts, unchanged from the trajectory buffer.
+            - log_probs (torch.Tensor): Log probabilities of shape (N, T, 1).
+            - network_inputs (torch.Tensor): Network inputs of shape (N, T+1, input_dim).
+    '''
     def to_tensor_and_format(x, device, name, dtype=torch.float32, is_scalar=False):
         # Handle if x is already a list/stack of tensors
         if isinstance(x, list) and len(x) > 0 and isinstance(x[0], torch.Tensor):
@@ -72,6 +98,26 @@ def build_optimizers(policy, value_network,
                      policy_optimizer_args, value_optimizer_args,
                      default_optimizer_cls=torch.optim.AdamW
                      ):
+    '''
+    Constructs AdamW optimizers for the policy and value networks, merging any user-provided
+    arguments with sensible defaults. If no optimizer args are provided, both optimizers are
+    built with lr=3e-4, weight_decay=0.0, and betas=(0.9, 0.999).
+
+    Args:
+        policy (nn.Module): The policy network whose parameters will be optimized.
+        value_network (nn.Module): The value network whose parameters will be optimized.
+        policy_optimizer_args (dict or None): Keyword arguments to override defaults for the
+            policy optimizer (e.g. {"lr": 1e-4}). Pass None to use defaults.
+        value_optimizer_args (dict or None): Keyword arguments to override defaults for the
+            value optimizer (e.g. {"lr": 1e-4}). Pass None to use defaults.
+        default_optimizer_cls (torch.optim.Optimizer): Optimizer class to use for both networks.
+            Defaults to torch.optim.AdamW.
+
+    Returns:
+        tuple(torch.optim.Optimizer, torch.optim.Optimizer):
+            - policy_optimizer: Optimizer for the policy network.
+            - value_optimizer: Optimizer for the value network.
+    '''
     
     default_args = {"lr": 3e-4, "weight_decay": 0.0, "betas": (0.9, 0.999),}
 
@@ -94,6 +140,19 @@ def build_optimizers(policy, value_network,
 
 
 def determine_action_type(env):
+    '''
+    Determines whether the environment's action space is discrete or continuous.
+    Handles both vectorised environments (with single_action_space) and standard
+    single environments.
+
+    Args:
+        env (gym.Env): The environment to inspect. Can be a standard gym.Env or a
+            vectorised environment with a single_action_space attribute.
+
+    Returns:
+        str: "discrete" for gym.spaces.Discrete action spaces,
+             "continuous" for gym.spaces.Box action spaces.
+    '''
 
     if hasattr(env, "single_action_space"):
         act_space = env.single_action_space
@@ -108,6 +167,21 @@ def determine_action_type(env):
     return act_type
 
 def discrete_determine_number_of_possible_actions(env):
+    '''
+    Returns the number of actions for the environment's action space.
+
+    - Discrete: returns the number of discrete actions (space.n).
+    - Continuous (Box): returns the dimensionality of the action space (space.shape[0]).
+
+    Handles both vectorised environments (with single_action_space) and standard
+    single environments.
+
+    Args:
+        env (gym.Env): The environment to inspect.
+
+    Returns:
+        int: Number of discrete actions or dimensionality of the continuous action space.
+    '''
     
     space = getattr(env, "single_action_space", env.action_space)
 
@@ -124,6 +198,14 @@ def determine_action_number(env):
     
     - Discrete: act_dim = number of possible actions (for one-hot)
     - Continuous: act_dim = Box shape[0]
+
+    Args:
+        env (gym.Env): The environment to inspect. Can be a standard gym.Env or a
+            vectorised environment with a single_action_space attribute.
+
+    Returns:
+        int: Action dimension — number of discrete actions for discrete spaces,
+             or action vector length for continuous spaces.
     """
     act_type = determine_action_type(env)
     
@@ -136,6 +218,3 @@ def determine_action_number(env):
             act_dim = env.action_space.shape[0]
     
     return act_dim
-
-
-

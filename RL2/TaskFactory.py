@@ -31,7 +31,7 @@ class TaskFactory:
         """
         Return new environment instance(s) with randomly sampled tasks.
         - num_envs=1 -> single env
-        - num_envs>1 -> AsyncVectorEnv with copies of the same task
+        - num_envs>1 -> AsyncVectorEnv with multiple tasks, one per env
         """
         weights = [t.weight for t in self.task_specs]
         if self.num_envs == 1:

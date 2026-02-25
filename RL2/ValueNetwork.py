@@ -56,6 +56,15 @@ class FeedForwardValueNetwork(BaseValueNetwork):
         self.value_head = nn.Linear(last_out_features, 1)
 
     def forward(self, obs):
+        """
+        Forward pass through the feedforward value network.
+
+        Args:
+            obs (np.ndarray or torch.Tensor): Observation input of shape (D,) or (N, D).
+
+        Returns:
+            torch.Tensor: Predicted scalar value(s) of shape (N, 1).
+        """
         device = next(self.parameters()).device
         if not torch.is_tensor(obs):
             obs = np.array(obs, dtype=np.float32)  # combine into one NumPy array
@@ -93,9 +102,22 @@ class GRUValueNetwork(BaseValueNetwork):
         self.hidden_state = None
 
     def set_hidden_state(self, hidden_state):
+        """
+        Manually sets the GRU hidden state.
+
+        Args:
+            hidden_state (torch.Tensor): Hidden state tensor of shape (num_layers, N, hidden_size).
+        """
         self.hidden_state = hidden_state
 
     def get_hidden_state(self):
+        """
+        Returns the current GRU hidden state.
+
+        Returns:
+            torch.Tensor or None: Current hidden state of shape (num_layers, N, hidden_size),
+                or None if not yet initialised.
+        """
         return self.hidden_state
 
     def forward(self, obs):
@@ -103,10 +125,11 @@ class GRUValueNetwork(BaseValueNetwork):
         GRU-based value network forward.
 
         Args:
-            obs: (N, T, D) or (D,) single step
+            obs (np.ndarray or torch.Tensor): Input of shape (N, T, D), (N, D) for a batched
+                single step, or (D,) for a single observation.
 
         Returns:
-            value: predicted value(s)
+            torch.Tensor: Predicted scalar values of shape (N, T).
         """
         device = next(self.parameters()).device
     
@@ -155,6 +178,14 @@ class GRUValueNetwork(BaseValueNetwork):
         return h0
     
     def reset_hidden_state(self, batch_size, device=None):
+        """
+        Resets the hidden state to zeros.
+
+        Args:
+            batch_size (int): Number of sequences/environments in the batch.
+            device (torch.device, optional): Device for the hidden state tensor.
+                Defaults to the GRU's parameters device.
+        """
         self.hidden_state = self.init_hidden_state(batch_size=batch_size, device=device)
 
     def detach_hidden_state(self):
@@ -163,6 +194,17 @@ class GRUValueNetwork(BaseValueNetwork):
             self.hidden_state = self.hidden_state.detach()
 
     def layer_init(self, layer, std=np.sqrt(2), bias_const=0.0): # Octavio Pappalardo
+        """
+        Initialises a linear layer with orthogonal weight initialisation and constant bias.
+
+        Args:
+            layer (nn.Linear): The linear layer to initialise.
+            std (float): Standard deviation scaling for orthogonal initialisation. Defaults to sqrt(2).
+            bias_const (float): Constant value to initialise biases to. Defaults to 0.0.
+
+        Returns:
+            nn.Linear: The initialised layer.
+        """
         torch.nn.init.orthogonal_(layer.weight, std)
         torch.nn.init.constant_(layer.bias, bias_const)
         return layer
@@ -175,6 +217,18 @@ class EncoderGRUValueNetwork(GRUValueNetwork):
         self.obs_dim = obs_dim
 
     def forward(self, network_inputs):
+        """
+        Forward pass that encodes the observation component of the network input before
+        passing it to the parent GRU value network. Assumes network inputs follow the RL²
+        concatenation format: [obs, action, reward, done].
+
+        Args:
+            network_inputs (np.ndarray or torch.Tensor): Combined input tensor of shape
+                (N, T, obs_dim + meta_dim), where meta_dim = action_dimension + 2 (reward and done).
+
+        Returns:
+            torch.Tensor: Predicted scalar values of shape (N, T).
+        """
         device = next(self.parameters()).device
         if not torch.is_tensor(network_inputs):
             network_inputs = np.array(network_inputs, dtype=np.float32)  # combine into one NumPy array
@@ -195,7 +249,3 @@ class EncoderGRUValueNetwork(GRUValueNetwork):
         network_inputs_with_encoded_obs = torch.cat([encoded_obs, meta], dim=-1)
         # Pass to the GRU logic in the parent class
         return super().forward(network_inputs_with_encoded_obs)
-
-
-
-    
