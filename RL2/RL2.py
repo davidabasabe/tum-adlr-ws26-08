@@ -152,7 +152,7 @@ def RL2_training_loop(
                 
         # The objective under this formulation is to maximize the expected total discounted reward accumulated during a trial rather than a single episode
         # concatenate over time dimension
-        print(f"\nTrial {trial}, Episode rewards by episode number:")
+        print(f"\nTrial {trial + 1}, Episode rewards by episode number:")
         for ep_idx, metrics in enumerate(tr_episode_metrics):
             print(f"  Episode {ep_idx+1}: Mean={metrics['Mean Rewards']:.2f}, Max={metrics['Max Rewards']:.2f}")
 

@@ -207,14 +207,14 @@ def run_policy_in_env(
                     current_rewards[0] = 0
 
             # Check for pre horizon end
-            if is_vectorized:
-                if np.all(terminated) or np.all(truncated):
-                    print(f"premature termination in time step {time_step} of {horizon}")
-                    break
-            else:
-                if terminated or truncated:
-                    print(f"premature termination in time step {time_step} of {horizon}")
-                    break
+            #if is_vectorized:
+            #    if np.all(terminated) or np.all(truncated):
+            #        print(f"premature termination in time step {time_step} of {horizon}")
+            #        break
+            #else:
+            #    if terminated or truncated:
+            #        print(f"premature termination in time step {time_step} of {horizon}")
+            #        break
 
             # for next time_step:
             obs = next_obs
@@ -231,7 +231,6 @@ def run_policy_in_env(
         terminated_arr = terminated_arr.squeeze(-1)  # [T, N, 1] -> [T, N]
 
     num_terminated = terminated_arr.any(axis=0).sum()  # Any along time, sum across envs
-    print(f"Trajectories that terminated naturally: {num_terminated}/{batch_size}")
 
     # Logging observation metrics using per-episode returns
     if len(overall_rewards) > 0:

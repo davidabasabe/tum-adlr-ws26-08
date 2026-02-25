@@ -59,9 +59,9 @@ value_optimizer_args = {
 }
 
 num_epochs = 10
-mini_batch_size = 10  # Octavio's
+mini_batch_size = 20  # Octavio's
 
-n_envs = 40  # Parallel environments per task
+n_envs = 60  # Parallel environments per task
 
 # Evaluation Params
 eval_trials = 3
@@ -187,7 +187,7 @@ use_wandb = True
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
-        name=f"rl2-{task_name}_encoder_rew_norm",
+        name=f"rl2-{task_name}_encoder_old_log_std",
         config={
             # Training hyperparameters
             "gamma": gamma,
