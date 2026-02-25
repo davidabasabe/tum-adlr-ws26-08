@@ -152,14 +152,10 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
         if single_state:
             obs = obs.unsqueeze(0) # -> (N,D)
 
-        # no checking for ndim still works
-
         if self.action_type == "continuous":
             dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
-            # Change on 19.1.2026: commented next line
-            #actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
 
             
         else:  # discrete and multidiscrete
@@ -193,6 +189,7 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
                 action = torch.tensor(action, dtype=torch.long).to(device)
             else:
                 action = torch.tensor(action, dtype=torch.float32).to(device)
+
         else:
             if self.action_type == "discrete":
                 action = action.long().to(device)
@@ -228,26 +225,33 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
         """
 
         device = next(self.parameters()).device
+
         if not torch.is_tensor(observation):
             observation = torch.tensor(observation, dtype=torch.float32)
+
         observation = observation.to(device)
 
         single_env = False
+
         if observation.ndim == 1: # (D,)
             observation = observation.unsqueeze(0) # -> (N,D)
             single_env = True
 
         dist = self.forward(observation)
+
         if self.action_type == "continuous": 
             action = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
+
         else: #(discrete and multidiscrete)
             action = torch.argmax(dist.probs, dim=-1)
     
         action = action.detach().cpu()
     
         if single_env:
+
             if self.action_type == "continuous":
                 return action.squeeze(0).numpy()
+            
             else:
                 return action.item()
         
@@ -268,7 +272,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         self.gru_net = gru_net
         gru_out_features = self.gru_net.hidden_size
 
-        # Add Layer Normalization
+        # Add Layer Normalization if wanted
         self.use_layer_norm = use_layer_norm
         if self.use_layer_norm:
             self.layer_norm = nn.LayerNorm(gru_out_features)
@@ -279,40 +283,24 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             elif "weight" in name:
                 nn.init.orthogonal_(param, 1.0)
 
-        #self.encoder_num_hidden = 128 # Octavio
-#
-        ## Initialise embedding layers (Octavio) -> each layer needs to receive an input augmented with prev rewards and prev dones
-        #self.first_input_encoder = nn.Sequential(
-        #    self.layer_init(nn.Linear(self.gru_net.input_size, self.encoder_num_hidden - 2)),
-        #    nn.ReLU()
-        #)
-        #
-        #self.second_input_encoder = nn.Sequential(
-        #    self.layer_init(nn.Linear(self.encoder_num_hidden, self.gru_net.input_size - 2)),
-        #    nn.ReLU()
-        #)
-
         # Output layer
         if self.action_type == "continuous":
-            #self.action_mean = nn.Linear(gru_out_features, self.action_dimension) #For simple envs like lunar lander
 
-            self.action_mean = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
+            self.action_mean = nn.Sequential(
                 self.layer_init(nn.Linear(gru_out_features, 128)),
                 nn.Tanh(),
                 self.layer_init(nn.Linear(128, 128)),
                 nn.Tanh(),
                 self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
             )
-            
+
             #self.log_std=nn.Sequential(
             #    self.layer_init(nn.Linear(gru_out_features, 128)),
             #    nn.Tanh(),
-            #    self.layer_init(nn.Linear(128, self.action_dimension), std=0.01) )
+            #    self.layer_init(nn.Linear(128, self.action_dimension), std=0.01))
             self.log_std=nn.Parameter(torch.zeros(self.action_dimension))
         else:
-            # self.action_logits = nn.Linear(gru_out_features, self.action_dimension) Simple envs
-
-            self.action_logits = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
+            self.action_logits = nn.Sequential(
                 self.layer_init(nn.Linear(gru_out_features, 128)),
                 nn.Tanh(),
                 self.layer_init(nn.Linear(128, 128)),
@@ -351,8 +339,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         # Compute action outputs
         if self.action_type == "continuous":
             mean = self.action_mean(out)
+            std = torch.exp(self.log_std) # In older architecture, log_std are simply nn.Parameters. In newer, log_std are a couple of layers
             #std = torch.exp(self.log_std(out))
-            std = torch.exp(self.log_std)
             dist = Normal(mean, std)
         else:
             logits = self.action_logits(out)
@@ -387,16 +375,17 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         if obs.ndim == 1:
             single_state = True
             obs = obs.unsqueeze(0).unsqueeze(1)  # (1, 1, D)
+
         # For batched inputs, but a single timestep
         elif obs.ndim == 2:
             obs = obs.unsqueeze(1)  # (N, 1, D)
+
+            # In case it is still a batched environment but with only one environment inside
             if obs.shape[0] == 1:
                 single_state = True
+
         elif obs.ndim == 3 and obs.shape[1] > 1:
             raise ValueError("Sampling an action should have time dimension 1")
-        #else: # For (N, T, D) Case (Not useful for sampling 1 action, N, 1, D shape ensured before)
-        #    # Only take the last observation for the next prediction and restore (N, 1, D) shape
-        #    last_obs = obs[:, -1, :].unsqueeze(1) 
 
         if self.action_type == "continuous":
             dist = self.forward(obs)
@@ -427,6 +416,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         return actions, log_probs
     
     def get_log_prob_and_entropy(self, obs, action):
+
         device = next(self.parameters()).device
         if not torch.is_tensor(obs):
             obs = np.array(obs, dtype=np.float32)
@@ -448,12 +438,10 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         entropy = dist.entropy()
         log_prob = dist.log_prob(action)
         log_prob = log_prob.squeeze(1)
+
         if self.action_type == "continuous":
             log_prob = log_prob.sum(dim=-1)
             entropy = entropy.sum(dim=-1)
-
-        #else:
-        #    log_prob = dist.log_prob(action)
 
         return log_prob, entropy
 
@@ -555,25 +543,26 @@ class EncoderGRUPolicyNetwork(GRUPolicyNetwork):
         )
         # TODO: add assert statement that checks compatibility between output_size of encoder and input_size of policy_network
         self.encoder = encoder
-        # 1. Store dimensions for slicing
+
+        # Store dimensions for slicing
         self.obs_dim = obs_dim
         self.meta_dim = self.action_dimension + 1 + 1 # +1 reward, +1 done
 
     def forward(self, network_inputs):
-        #Assumption: Network Inputs is a concatenation in the RL2_network_input_creator style
-        # 3. Extract the components
+        # Assumption: Network Inputs is a concatenation in the RL2_network_input_creator style
+        # Extract the components
         # We take everything up to obs_dim as the observation
         obs = network_inputs[..., :self.obs_dim]
         meta = network_inputs[..., self.obs_dim:] # action, reward, done
         
-        # 4. Encode the observation
+        # Encode the observation
         encoded_obs = self.encoder(obs)
         
-        # 5. Re-concatenate
+        # Re-concatenate
         # new_input shape: [N, (encoded_dim + meta_dim)]
         network_inputs_with_encoded_obs = torch.cat([encoded_obs, meta], dim=-1)
         
-        # 6. Pass to the GRU logic in the parent class
+        # Pass to the GRU logic in the parent class
         return super().forward(network_inputs_with_encoded_obs)
 
 

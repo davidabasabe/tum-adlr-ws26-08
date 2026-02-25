@@ -64,7 +64,7 @@ print("GRU Policy Network initialized")
 #######################################
 
 # Update this path to your trained model
-model_path = "models/first_and_best_gru_policy/recurrent_ppo_gru_policy.pth"
+model_path = "models/gru_lunar_lander_solved_new_arch/recurrent_ppo_gru_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))

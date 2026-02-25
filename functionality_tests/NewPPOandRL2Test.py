@@ -5,7 +5,7 @@ import torch
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from RL2.PPO import run_policy_in_env
 from RL2.PPO import compute_advantages_and_returns
-from tests.NewNetworkFilesTest import create_test_env_and_networks
+from functionality_tests.NewNetworkFilesTest import create_test_env_and_networks
 from RL2.PPO import extract_and_make_tensor
 from RL2.PPO import PPO_update_networks
 from RL2.PPO import build_optimizers

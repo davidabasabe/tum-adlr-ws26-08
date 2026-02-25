@@ -8,7 +8,6 @@ import gymnasium as gym
 from RL2.PPO import PPO_training_loop
 from RL2.ValueNetwork import GRUValueNetwork
 from RL2.PolicyNetwork import GRUPolicyNetwork
-from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 from RL2.TaskFactory import TaskSpec, TaskFactory
 import torch
 import torch.nn as nn
@@ -17,6 +16,7 @@ import numpy as np
 import time
 from pathlib import Path
 import metaworld
+import random
 
 # Device
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -264,6 +264,7 @@ policy_network.eval()
 
 # Create render environment for visualization
 render_env = env_cls(render_mode="human")
+selected_task = random.choice(test_tasks)
 render_env.set_task(selected_task)
 
 eval_episodes = 5
@@ -314,4 +315,3 @@ print(f"Max Reward: {np.max(episode_rewards):.2f}")
 print(f"Success Rate: {np.mean(episode_successes):.2%}")
 
 render_env.close()
-single_env.close()

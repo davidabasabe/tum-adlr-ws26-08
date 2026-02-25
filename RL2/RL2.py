@@ -5,10 +5,8 @@ from RL2.PolicyNetwork import GRUPolicyNetwork
 from RL2.ValueNetwork import GRUValueNetwork
 from gymnasium.vector import VectorEnv
 import wandb
-from RL2.PPO import run_policy_in_env, compute_advantages_and_returns, PPO_update_networks
-from RL2.utils import process_trial_trajectory, determine_action_type, build_optimizers, extract_and_make_tensor
-
-# from RL2.utils import dummy
+from RL2.PPO import run_policy_in_env, PPO_update_networks
+from RL2.utils import determine_action_type, build_optimizers, extract_and_make_tensor
 
 import torch.nn.functional as F
 
@@ -29,9 +27,7 @@ def RL2_training_loop(
         device =torch.device("cuda" if torch.cuda.is_available() else "cpu"),
         use_wandb: bool = False,
         tbptt_chunk_size: int = 100,
-        track_successes: bool = False #indicates whether the environment contains a success flag in info and whether we should track it.
-        #wandb_config: dict = None,
-        # save_best: bool = True
+        track_successes: bool = False
         
         # From the paper:
         # "inner Policy is optimized by standard off the shelf algo" (i.e. PPO)
@@ -41,7 +37,12 @@ def RL2_training_loop(
     policy=policy.to(device)
     value_network=value_network.to(device)
 
-    policy_optimizer, value_optimizer = build_optimizers(policy=policy, value_network=value_network, policy_optimizer_args=policy_optimizer_args, value_optimizer_args=value_optimizer_args)
+    policy_optimizer, value_optimizer = build_optimizers(
+        policy=policy,
+        value_network=value_network,
+        policy_optimizer_args=policy_optimizer_args,
+        value_optimizer_args=value_optimizer_args
+    )
     
     # Global step counter for continuous episode tracking
     global_episode = 0
@@ -56,16 +57,22 @@ def RL2_training_loop(
     
     print(F"total_trials: {trials}")
     print(F"episodes per trial: {episodes_per_trial}")
+
     for trial in range(trials):
+
+        # Sample tasks from Task Factory per trial and initialise buffers
         current_env = MDP_sampler.sample()
         action_type = determine_action_type(current_env)
-        print(F"algo thinks act_type is {action_type}")
+
         if isinstance(current_env, VectorEnv):
             batch_size = current_env.num_envs
         else:
             batch_size = 1
+
+        # Hidden state is only reset at the start of a trial and not between episodes
         policy.reset_hidden_state(batch_size=batch_size)
         value_network.reset_hidden_state(batch_size=batch_size)
+
         tr_obs = []
         tr_actions = []
         tr_rewards = []
@@ -78,18 +85,28 @@ def RL2_training_loop(
         tr_episode_metrics = []
         prev_network_input = None
 
-        # For debugging purposes
-        policy_hidden_states = []
-
         for episode in range(episodes_per_trial):
                 
                 obs, info = current_env.reset()
-                episode_trajectory, ep_obs_metrics = run_policy_in_env(policy, current_env, horizon, obs, RL2_policy_input_creator, prev_network_input=prev_network_input)
+
+                # Run a full episode for all environments in a trial
+                episode_trajectory, ep_obs_metrics = run_policy_in_env(
+                    policy, 
+                    current_env, 
+                    horizon, 
+                    obs, 
+                    RL2_policy_input_creator, 
+                    prev_network_input=prev_network_input)
+                
+                # Extract specific metrics per episode
                 ep_obs, ep_actions, ep_rewards, ep_next_obs, ep_terminateds, ep_truncateds, ep_infos, ep_old_log_probs, ep_network_inputs = extract_and_make_tensor(episode_trajectory,device, action_type)
+
                 # Track successes
                 if track_successes:
+
                     envs_ever_succeeded = np.zeros(batch_size, dtype=bool) #Initialize to 'no env ever succeeded'
                     first_success_timestep = np.full(batch_size, -1, dtype=int) # -1 means "never"
+
                     for t, info_step in enumerate(ep_infos):
                         if 'success' in info_step:
                             success_mask = np.array(info_step['success']).astype(bool)
@@ -97,6 +114,8 @@ def RL2_training_loop(
                             first_success_timestep[newly_successful] = t
                             envs_ever_succeeded |= success_mask
                     ep_success_percentage = envs_ever_succeeded.mean() * 100
+
+                # Add episode metrics to buffers for trial
                 tr_obs.append(ep_obs)
                 tr_actions.append(ep_actions)
                 tr_rewards.append(ep_rewards)
@@ -130,16 +149,8 @@ def RL2_training_loop(
                     })
                     wandb.log(episode_log)
                     global_episode += 1
-
-                policy_hidden_states.append(policy.get_hidden_state().clone())
                 
-        for i in range(len(policy_hidden_states) - 1):
-            diff = (policy_hidden_states[i] - policy_hidden_states[i + 1]).abs().mean()
-            print(f"Hidden state changed by: {diff:.4f} between eps {i + 1} and {i + 2}")
-                
-                # The objective under this formulation is to maximize the expected total discounted reward accumulated during a trial rather than a single episode
-
-        #tr_obs, tr_actions, tr_rewards, tr_next_obs, tr_terminateds, tr_truncateds, tr_infos, tr_old_log_probs,  tr_network_inputs = process_tr_trajectory(tr_trajectory_list, device, action_type)
+        # The objective under this formulation is to maximize the expected total discounted reward accumulated during a trial rather than a single episode
         # concatenate over time dimension
         print(f"\nTrial {trial}, Episode rewards by episode number:")
         for ep_idx, metrics in enumerate(tr_episode_metrics):
@@ -158,6 +169,7 @@ def RL2_training_loop(
             "Trial Std Reward":  np.std(tr_mean_rewards),
         }
 
+        # Extract all episode metrics from trial and concatenate for further processing
         tr_obs = torch.cat(tr_obs, dim=1).to(device)
         tr_actions = torch.cat(tr_actions, dim=1).to(device)
         tr_rewards = torch.cat(tr_rewards, dim=1).to(device)
@@ -167,23 +179,24 @@ def RL2_training_loop(
         tr_infos = [info for ep_infos in tr_infos for info in ep_infos]
         tr_old_log_probs = torch.cat(tr_old_log_probs, dim=1).to(device)
         tr_network_inputs = torch.cat(tr_network_inputs, dim=1).to(device)
+
+        # Assert that tensors have been concatenated properly
         assert tr_obs.ndim == 3, tr_obs.shape
         N, T, D = tr_obs.shape
         expected_T = horizon * episodes_per_trial
         assert T == expected_T, f"T={T}, expected {expected_T}"
-        print(F"| extracting trial trajectory into trial_xyz's worked")
 
         # Normalise rewards per task (specific to RL² for ML10, ML45 - may need running normalisation in the future)
         env_means = tr_rewards.mean(axis=1, keepdims=True) # as rewards are (N, T, 1), calculates mean across T per N -> (N, 1, 1)
         rewards_target_mean = 0.1 # Every single task should have a similar scale of rewards around a set mean (value comes from Octavio)
         tr_rewards = (tr_rewards / (env_means + 1e-8)) * rewards_target_mean
 
-
+        # Use specifically modified GAE for RL² - masking is done differently than in usual PPO 
         tr_advantages, tr_returns = rl2_compute_advantages_and_returns(
             value_network, tr_rewards, gamma, gae_lambda, tr_network_inputs, device
             )
-        print("| computing advantages and returns worked")
         
+        # Use usual PPO network update function but treating the whole trial as if it was one episode
         training_metrics = PPO_update_networks(
             policy, value_network, policy_optimizer, value_optimizer, num_epochs, tr_network_inputs, tr_actions, tr_old_log_probs, tr_advantages,
             tr_returns, True, action_type, clip_epsilon, mini_batch_size, entropy_coeff, gradient_max_norm, tbptt_chunk_size=tbptt_chunk_size
@@ -213,6 +226,7 @@ def RL2_training_loop(
             # Combine and log
             combined_log = {**trial_log, **training_log}
             wandb.log(combined_log)
+
 
 def rl2_compute_advantages_and_returns(value_network, rewards, gamma, gae_lambda, network_inputs, device):
     
@@ -245,10 +259,6 @@ def rl2_compute_advantages_and_returns(value_network, rewards, gamma, gae_lambda
         # Next values from T timesteps
         next_values = all_values[:, 1:]
 
-    print(f"Values - min: {values.min():.2f}, max: {values.max():.2f}, mean: {values.mean():.2f}")
-    print(f"Next values - min: {next_values.min():.2f}, max: {next_values.max():.2f}")
-    print(f"Rewards - min: {rewards.min():.2f}, max: {rewards.max():.2f}, mean: {rewards.mean():.2f}")
-
     advantages = torch.zeros_like(values, device=device)
     gae = torch.zeros(N, device=device)   # scalar per environment
     rewards = rewards.squeeze(-1)        # [N, T] if it was [N, T, 1]
@@ -270,11 +280,6 @@ def rl2_compute_advantages_and_returns(value_network, rewards, gamma, gae_lambda
     
     returns = returns.detach().unsqueeze(-1)
     advantages = advantages.detach().unsqueeze(-1)
-
-    print(
-        returns.mean(), returns.std(),
-        values.mean(), values.std()
-    )
 
     return advantages, returns
 
@@ -319,13 +324,13 @@ def RL2_policy_input_creator(next_obs, prev_action, prev_reward, prev_done, acti
     elif done_t.ndim == 2:
         done_t = done_t.unsqueeze(-2)
 
-    #print(F"What the algo computed to be the number of actions: {num_actions}")
     if action_type == "discrete":
         action_t = torch.as_tensor(prev_action, device=device)
-        #print(F"shape of action_t: {action_t.shape}")
+
         # Shape [N,T,1]
         if action_t.ndim == 0:          # scalar
             action_t = action_t.view(1,1,num_actions)
+
         elif action_t.ndim == 1:  # [N]
             # indices -> convert to one-hot and add time dim
             action_t = action_t.unsqueeze(-1)  # [N,1]
@@ -347,12 +352,10 @@ def RL2_policy_input_creator(next_obs, prev_action, prev_reward, prev_done, acti
             action_t = action_t.unsqueeze(1)  # [N, T=1, act_dim]
 
     # Concatenate along last dimension
-    #print(obs_t.shape, action_t.shape, reward_t.shape, done_t.shape)
     network_input = torch.cat([obs_t, action_t, reward_t, done_t], dim=-1)  # [N, T, total_dim]
-    # T is always 1 and this breaks later stuff
+    # T is always 1 in shape (N, T, D) and this T dimension has to be squeezed, as compatible dimensions are handled by the networks themselves
     network_input = network_input.squeeze(1)
     network_input = network_input.to(device)
-    #print(F"network_input shape = {network_input.shape}")
     return network_input
 
 

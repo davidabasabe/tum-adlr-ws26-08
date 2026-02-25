@@ -1,16 +1,16 @@
 import os
 import sys
 import torch
+
 # Add parent folder (project/) to Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import gymnasium as gym
-from functools import partial
 from RL2.TaskFactory import TaskSpec, TaskFactory
 from RL2.ValueNetwork import GRUValueNetwork
 from RL2.PolicyNetwork import GRUPolicyNetwork
 from RL2.RL2 import RL2_training_loop, RL2_policy_input_creator
 from RL2.utils import determine_action_number, determine_action_type
-from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
 import torch
 import torch.nn as nn
 import wandb

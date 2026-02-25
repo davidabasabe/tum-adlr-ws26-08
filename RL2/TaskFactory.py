@@ -15,7 +15,7 @@ class TaskSpec:
     weight: float = 1.0    # default: uniform task distribution
 
     def make(self):
-        env = self.env_ctor(**self.kwargs, render_mode="rgb_array")
+        env = self.env_ctor(**self.kwargs)
         if self.task is not None:
             env.set_task(self.task)
         return env
@@ -51,6 +51,8 @@ class TaskFactory:
     
            return gym.vector.AsyncVectorEnv(env_fns)
     
+
+    ## Outdated and unnecessary
     def max_obs_dim(self):
         """Return the largest observation dimension among all tasks."""
         max_dim = 0
@@ -66,40 +68,3 @@ class TaskFactory:
                 max_dim = obs_dim
                 max_obs_space = obs_space
         return max_dim, max_obs_space
-
-    def record_one_episode(env, policy, device, network_input, max_steps=1000):
-        """
-        Records one rollout from env using current policy and logs to wandb.
-        Works for BOTH single env and vector env (records env 0).
-        """
-        frames = []
-
-        obs, _ = env.reset()
-
-        done = False
-        steps = 0
-
-        while not done and steps < max_steps:
-            frame = env.render()
-            frames.append(frame)
-
-            with torch.no_grad():
-                action = policy.get_deterministic_argmax_action(obs, device=device)
-
-            obs, reward, terminated, truncated, info = env.step(action)
-
-            done = terminated or truncated
-            steps += 1
-
-        video = np.stack(frames)  # (T, H, W, C)
-        video = video.transpose(0, 3, 1, 2)  # wandb expects (T, C, H, W)
-
-        wandb.log({
-            "rollout/video": wandb.Video(video, fps=30)
-        })
-
-    def make_single_for_video(self):
-        weights = [t.weight for t in self.task_specs]
-        spec = random.choices(self.task_specs, weights=weights, k=1)[0]
-        return spec.make()
-

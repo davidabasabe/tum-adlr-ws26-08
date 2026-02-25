@@ -1,85 +1,6 @@
 import torch
 import numpy as np
 import gymnasium as gym
-from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
-import wandb
-# from .AbstractPolicyNetwork import AbstractPolicyNetwork
-# from .AbstractValueNetwork import AbstractValueNetwork
-# def dummy(x):
-#     return x+1
-def process_trial_trajectory(trial_trajectory_list, device, action_type):
-    """
-    Converts a list of episode trajectories into a single trial trajectory
-    by concatenating along the time dimension.
-
-    Returns:
-        trial_obs, trial_actions, trial_rewards, trial_next_obs,
-        trial_terminateds, trial_truncateds, trial_infos,
-        trial_old_log_probs, trial_entropies
-    """
-
-    obs_list = []
-    actions_list = []
-    rewards_list = []
-    next_obs_list = []
-    terminateds_list = []
-    truncateds_list = []
-    infos_list = []
-    old_log_probs_list = []
-    network_inputs_list = []
-    
-
-    for episode_trajectory in trial_trajectory_list:
-        (
-            obs,
-            actions,
-            rewards,
-            next_obs,
-            terminateds,
-            truncateds,
-            infos,
-            old_log_probs,
-            network_inputs
-        ) = extract_and_make_tensor(episode_trajectory, device, action_type)
-
-        obs_list.append(obs)
-        actions_list.append(actions)
-        rewards_list.append(rewards)
-        next_obs_list.append(next_obs)
-        terminateds_list.append(terminateds)
-        truncateds_list.append(truncateds)
-        infos_list.append(infos)
-        old_log_probs_list.append(old_log_probs)
-        network_inputs_list.append(network_inputs)
-
-    # Concatenate along time dimension (dim=1)
-    trial_obs = torch.cat(obs_list, dim=1)
-    trial_actions = torch.cat(actions_list, dim=1)
-    trial_rewards = torch.cat(rewards_list, dim=1)
-    trial_next_obs = torch.cat(next_obs_list, dim=1)
-    trial_terminateds = torch.cat(terminateds_list, dim=1)
-    trial_truncateds = torch.cat(truncateds_list, dim=1)
-    trial_old_log_probs = torch.cat(old_log_probs_list, dim=1)
-    trial_network_inputs = torch.cat(network_inputs_list, dim=1)  # <- batch-first, T dimension
-
-    # infos are usually a list-of-lists; keep them as-is
-    trial_infos = sum(infos_list, [])
-
-    return (
-        trial_obs,
-        trial_actions,
-        trial_rewards,
-        trial_next_obs,
-        trial_terminateds,
-        trial_truncateds,
-        trial_infos,
-        trial_old_log_probs,
-        trial_network_inputs
-    )
-
-def log_info_in_wandb(information_dict: dict):
-    for key, value in information_dict.items():
-        wandb.log()
 
 def extract_and_make_tensor(trajectories, device, action_type: str):
     def to_tensor_and_format(x, device, name, dtype=torch.float32, is_scalar=False):
@@ -96,6 +17,7 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
                 x = x.unsqueeze(-1) # -> (1,T,1)
             else: #(dim)
                 x = x.unsqueeze(0).unsqueeze(0)
+
         elif x.ndim == 2:
             # Either [T, N] (scalar trajectories) or [N, F] (single env)
             if (not is_scalar):
@@ -107,11 +29,6 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
         elif x.ndim == 3:
             # Already [T, N, F] -> transpose to [N, T, F]
             x = x.transpose(0, 1)
-            
-        # elif x.ndim == 4: #Assumption: We are in RL2 and get something with (Episodes_per_trial, N,T,D). We want to concatenate to (N, E*T,D) since i.e. concatenate all the episodes on the time dimension
-        #     x = x.transpose(0,1) # -> (N,E,T,D)
-        #     N, E, T, D = x.shape
-        #     x = x.reshape(N,E*T,D)
 
         else:
             raise ValueError(f"Unexpected ndim for {name}: {x.ndim}, shape: {x.shape}")
@@ -120,6 +37,7 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
     # Observations / features
     obs = to_tensor_and_format(trajectories["obs"], device, "obs", dtype=torch.float32, is_scalar=False)
     next_obs = to_tensor_and_format(trajectories["next_obs"], device, "next_obs",  dtype=torch.float32, is_scalar=False)
+
     if action_type == "continuous":
         actions = to_tensor_and_format(
             trajectories["action"],
@@ -127,6 +45,7 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
             dtype=torch.float32,
             is_scalar=False
         )
+
     elif action_type == "discrete":
         actions = to_tensor_and_format(
             trajectories["action"],
@@ -134,9 +53,9 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
             dtype=torch.long,
             is_scalar=True   # IMPORTANT
         ).squeeze(-1)        # (N,T,1) → (N,T)
+
     else:
         raise ValueError(f"Unknown action_type: {action_type}")
-    #entropies = to_tensor_and_format(trajectories["entropies"], device, dtype=torch.float32, is_scalar=False)
 
     # Scalars
     rewards = to_tensor_and_format(trajectories["reward"], device, "reward", dtype=torch.float32, is_scalar=True)
@@ -153,22 +72,29 @@ def build_optimizers(policy, value_network,
                      policy_optimizer_args, value_optimizer_args,
                      default_optimizer_cls=torch.optim.AdamW
                      ):
+    
     default_args = {"lr": 3e-4, "weight_decay": 0.0, "betas": (0.9, 0.999),}
+
     # Merge user args with defaults
     policy_args = default_args.copy()
+
     if policy_optimizer_args:
         policy_args.update(policy_optimizer_args)
     value_args = default_args.copy()
+
     if value_optimizer_args:
         value_args.update(value_optimizer_args)
+
     policy_params = policy.parameters()
     value_params = value_network.parameters()
     policy_optimizer = default_optimizer_cls(policy_params, **policy_args)
     value_optimizer = default_optimizer_cls(value_params, **value_args)
+
     return policy_optimizer, value_optimizer
 
 
 def determine_action_type(env):
+
     if hasattr(env, "single_action_space"):
         act_space = env.single_action_space
     else:
@@ -182,6 +108,7 @@ def determine_action_type(env):
     return act_type
 
 def discrete_determine_number_of_possible_actions(env):
+    
     space = getattr(env, "single_action_space", env.action_space)
 
     if isinstance(space, gym.spaces.Discrete):

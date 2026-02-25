@@ -55,7 +55,6 @@ class FeedForwardValueNetwork(BaseValueNetwork):
         last_out_features = last_layer.out_features
         self.value_head = nn.Linear(last_out_features, 1)
 
-
     def forward(self, obs):
         device = next(self.parameters()).device
         if not torch.is_tensor(obs):
@@ -74,22 +73,18 @@ class GRUValueNetwork(BaseValueNetwork):
         self.gru_net = gru_net
         gru_out_size = self.gru_net.hidden_size
 
-        # Add Layer Normalization
+        # Add Layer Normalization if wanted
         self.use_layer_norm = use_layer_norm
         if self.use_layer_norm:
             self.layer_norm = nn.LayerNorm(gru_out_size)
 
-        #initializing parameters of rnn (Octavio)
         for name, param in self.gru_net.named_parameters():
             if "bias" in name:
                 nn.init.constant_(param, 0)
             elif "weight" in name:
                 nn.init.orthogonal_(param, 1.0)
 
-        
-        # self.value_head = nn.Linear(gru_out_size, 1) for simple envs like lunar lander
-
-        self.value_head = nn.Sequential( # Following Octavio's implementation for Metaworld
+        self.value_head = nn.Sequential(
                     self.layer_init(nn.Linear(gru_out_size, 512)),
                     nn.Tanh(),
                     self.layer_init(nn.Linear(512, 1), std=1.0),
@@ -125,13 +120,13 @@ class GRUValueNetwork(BaseValueNetwork):
         # Ensure 3D: (N, T, D)
         if obs.ndim == 1:  # assumption (D)
             obs = obs.unsqueeze(0).unsqueeze(1)  # (1, 1, D)
-        elif obs.ndim == 2:  # batch of single-step (N,D) TODO: evtl eher (T,D) als assumption
+        elif obs.ndim == 2:  # batch of single-step (N,D)
             obs = obs.unsqueeze(1)  # (N, 1, D)
 
         # Pass through GRU
         out, self.hidden_state = self.gru_net(obs, self.hidden_state)  # out: (N, T, hidden_size)
 
-        # Apply Layer Normalization
+        # Apply Layer Normalization if wanted
         if self.use_layer_norm:
             out = self.layer_norm(out)  # Normalize along the hidden_size dimension
 
@@ -186,19 +181,19 @@ class EncoderGRUValueNetwork(GRUValueNetwork):
             network_inputs = torch.from_numpy(network_inputs)
         network_inputs = network_inputs.to(device)
 
-        #Assumption: Network Inputs is a concatenation in the RL2_network_input_creator style
-        # 3. Extract the components
+        # Assumption: Network Inputs is a concatenation in the RL2_network_input_creator style
+        # Extract the components
         # We take everything up to obs_dim as the observation
         obs = network_inputs[..., :self.obs_dim]
         meta = network_inputs[..., self.obs_dim:] # action, reward, done
         
-        # 4. Encode the observation
+        # Encode the observation
         encoded_obs = self.encoder(obs)
         
-        # 5. Re-concatenate
+        # Re-concatenate
         # new_input shape: [N, (encoded_dim + meta_dim)]
         network_inputs_with_encoded_obs = torch.cat([encoded_obs, meta], dim=-1)
-        # 6. Pass to the GRU logic in the parent class
+        # Pass to the GRU logic in the parent class
         return super().forward(network_inputs_with_encoded_obs)
 
 

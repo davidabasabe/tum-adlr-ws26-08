@@ -20,7 +20,7 @@ from pathlib import Path
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # Training with continuous action space
-n_envs = 100  # 100
+n_envs = 100
 envs = AsyncVectorEnv([lambda: gym.make("LunarLander-v3", continuous=True) for _ in range(n_envs)])
 
 obs_space = envs.single_observation_space
@@ -46,7 +46,6 @@ policy_relu_two = nn.ReLU()
 policy_hidden_layers = [policy_hidden_one, policy_relu, policy_hidden_two, policy_relu_two]
 policy_hidden_network = nn.Sequential(*policy_hidden_layers)
 
-# NEW: Use FeedForwardPolicyNetwork
 policy_network = FeedForwardPolicyNetwork(
     action_space=act_space,
     hidden_net=policy_hidden_network,
@@ -61,7 +60,6 @@ value_relu_two = nn.ReLU()
 value_hidden_layers = [value_hidden_one, value_relu, value_hidden_two, value_relu_two]
 value_hidden_network = nn.Sequential(*value_hidden_layers)
 
-# NEW: Use FeedForwardValueNetwork
 value_network = FeedForwardValueNetwork(hidden_net=value_hidden_network)
 print("Value Network init worked")
 
@@ -69,7 +67,7 @@ print("Value Network init worked")
 gamma = 0.99
 gae_lambda = 0.95
 horizon = 1000
-iterations = 30 #50
+iterations = 30
 clip_epsilon = 0.2
 entropy_coeff = 0.02
 gradient_max_norm = 0.5
@@ -183,10 +181,12 @@ finally:
     torch.save(policy_network.state_dict(), f"models/{timestamp}/{policy_name}")
     torch.save(value_network.state_dict(), f"models/{timestamp}/{value_net_name}")
     print("Training completed")
+
 # After training  
 print("\nFinal policy params sample:")
 for name, param in list(policy_network.named_parameters())[:2]:
     print(f"{name}: {param.data.flatten()[:5]}")
+    
 # Evaluation
 print("\n=== Starting Evaluation ===")
 policy_network.eval()
