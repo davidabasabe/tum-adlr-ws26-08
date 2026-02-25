@@ -6,7 +6,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import gymnasium as gym
 from RL2.ValueNetwork import GRUValueNetwork
-from RL2.PolicyNetwork import GRUPolicyNetwork
+from RL2.PolicyNetwork import GRUPolicyNetwork, EncoderGRUPolicyNetwork
 import torch
 import torch.nn as nn
 import numpy as np
@@ -65,22 +65,54 @@ print(f"Action dim: {out_features}")
 ##         NETWORK CREATION          ##
 #######################################
 
-# GRU hyperparameters (must match training!)
-hidden_size = 256
+# For original MT1 policy (trained on all task variations)
+
+## GRU hyperparameters (must match training!)
+#hidden_size = 256
+#num_layers = 2
+#
+## Create GRU module for policy
+#policy_gru = nn.GRU(
+#    input_size=in_features,
+#    hidden_size=hidden_size,
+#    num_layers=num_layers,
+#    batch_first=True
+#)
+#
+## Create GRU-based policy network
+#policy_network = GRUPolicyNetwork(
+#    action_space=act_space,
+#    gru_net=policy_gru,
+#)
+#
+#print("GRU Policy Network initialized")
+
+
+# For new MT1 policy (trained on less variations, test set separated from training tasks)
+
+hidden_sie = 256
 num_layers = 2
 
-# Create GRU module for policy
+policy_encoder = nn.Sequential(
+    nn.Linear(in_features, 256), 
+    nn.ReLU(),
+    nn.Linear(256, 256),
+    nn.ReLU()
+)
+
 policy_gru = nn.GRU(
-    input_size=in_features,
-    hidden_size=hidden_size,
+    input_size=256,
+    hidden_size=hidden_sie,
     num_layers=num_layers,
     batch_first=True
 )
 
-# Create GRU-based policy network
-policy_network = GRUPolicyNetwork(
-    action_space=act_space,
+policy_network = EncoderGRUPolicyNetwork(
+    action_space=env_cls().action_space,
     gru_net=policy_gru,
+    encoder=policy_encoder,
+    obs_dim=in_features,
+    use_layer_norm=False
 )
 
 print("GRU Policy Network initialized")
@@ -90,7 +122,7 @@ print("GRU Policy Network initialized")
 #######################################
 
 # Update this path to your trained model
-model_path = "models/metaworld_mt1_rnn/metaworld_mt1_pick-place-v3_ppo_policy.pth"
+model_path = "models/metaworld_mt1_id_vs_ood_model/metaworld_mt1_pick-place-v3_ppo_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))
