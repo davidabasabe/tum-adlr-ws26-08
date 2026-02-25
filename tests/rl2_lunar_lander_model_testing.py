@@ -32,6 +32,7 @@ evaluate_inside_distribution = False
 # Number of trials
 num_trials = 5
 episodes_per_trial = 5
+horizon = 1000
 
 # Out-of-distribution task configuration (only used if evaluate_inside_distribution = False)
 ood_task_config = {
@@ -189,13 +190,14 @@ policy_gru = nn.GRU(
     input_size=in_features,
     hidden_size=hidden_size,
     num_layers=num_layers,
-    batch_first=True
+    batch_first=True,
 )
 
 # Create GRU-based policy network
 policy_network = GRUPolicyNetwork(
     action_space=act_space,
     gru_net=policy_gru,
+    use_layer_norm=False,
 )
 
 print("GRU Policy Network initialized")
@@ -205,7 +207,7 @@ print("GRU Policy Network initialized")
 #######################################
 
 # Update this path to your trained RL² model
-model_path = "models/rl2_lunar_lander_initial_model.py/rl2_policy.pth"
+model_path = "models/rl2_lunar_lander/rl2_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))
@@ -279,7 +281,7 @@ for trial in range(num_trials):
         # At episode start (after reset), set prev_dones to 1.0
         prev_dones = torch.ones(1, 1).to(device)
         
-        while not done:
+        for timestep in range(horizon):
             # Construct RL² network input (obs + prev_action + prev_reward + prev_done)
             network_input = RL2_policy_input_creator(
                 obs, prev_actions, prev_rewards, prev_dones, 
