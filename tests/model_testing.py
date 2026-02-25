@@ -81,7 +81,7 @@ def partial_obs_network_input_creator(obs, prev_actions, prev_rewards, prev_done
 #######################################
 
 # Update this path to your trained model
-model_path = "models/pomdp_ff_ppo_2026-01-21_12-33-07/pomdp_ff_ppo_policy.pth"
+model_path = "models/pomdp_ff_ppo_proven_worse/pomdp_ff_ppo_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))
