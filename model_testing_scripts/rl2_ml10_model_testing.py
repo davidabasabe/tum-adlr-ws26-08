@@ -31,7 +31,7 @@ HORIZON              = 300
 N_ENVS               = 30   # parallel envs (RENDER=False only)
 SPECIFIC_TASKS       = None  # e.g. ['pick-place-v2', 'push-v2'] or None for all
 
-MODEL_PATH = "models/metaworld_rl2_ml10_best_maybe/metaworld_ml10_rl2_policy.pth"
+MODEL_PATH = "models/metaworld_rl2_ml10_inital_policy/metaworld_ml10_rl2_policy.pth"
 
 # ===========================================================================
 #  DEVICE & ML10 SETUP

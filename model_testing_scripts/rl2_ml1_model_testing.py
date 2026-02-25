@@ -31,7 +31,7 @@ EPISODES_PER_TRIAL = 10   # episodes per trial (hidden state persists within tri
 HORIZON            = 300
 N_ENVS             = 30   # parallel envs (RENDER=False only)
 
-MODEL_PATH = "models/metaworld_rl2_ml1_first_somewhat_success/metaworld_pick-place-v3_rl2_policy.pth"
+MODEL_PATH = "models/metaworld_rl2_vanilla_ml1/metaworld_pick-place-v3_rl2_policy.pth"
 TASK_NAME  = "pick-place-v3"
 
 # ===========================================================================

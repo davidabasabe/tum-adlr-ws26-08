@@ -39,7 +39,7 @@ network_input_creator = simple_network_input_creator
 EVAL_EPISODES = 20    # episodes when RENDER=False
 HORIZON       = 500
 
-MODEL_PATH = "models/metaworld_baseline_latest_best_for_comparison/metaworld_pick-place-v3_ppo_policy.pth"
+MODEL_PATH = "models/metaworld_baseline_PPO_ML1/metaworld_pick-place-v3_ppo_policy.pth"
 TASK_NAME  = "pick-place-v3"
 
 # ===========================================================================
