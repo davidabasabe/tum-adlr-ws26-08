@@ -440,24 +440,11 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             elif "weight" in name:
                 nn.init.orthogonal_(param, 1.0)
 
-        #self.encoder_num_hidden = 128 # Octavio
-#
-        ## Initialise embedding layers (Octavio) -> each layer needs to receive an input augmented with prev rewards and prev dones
-        #self.first_input_encoder = nn.Sequential(
-        #    self.layer_init(nn.Linear(self.gru_net.input_size, self.encoder_num_hidden - 2)),
-        #    nn.ReLU()
-        #)
-        #
-        #self.second_input_encoder = nn.Sequential(
-        #    self.layer_init(nn.Linear(self.encoder_num_hidden, self.gru_net.input_size - 2)),
-        #    nn.ReLU()
-        #)
-
         # Output layer
         if self.action_type == "continuous":
             # self.action_mean = nn.Linear(gru_out_features, self.action_dimension) For simple envs like lunar lander
 
-            self.action_mean = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
+            self.action_mean = nn.Sequential(
                 self.layer_init(nn.Linear(gru_out_features, 256)),
                 nn.Tanh(),
                 #nn.Dropout(0.1),
@@ -475,7 +462,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         else:
             # self.action_logits = nn.Linear(gru_out_features, self.action_dimension) Simple envs
 
-            self.action_logits = nn.Sequential( # Following Octavio's implementation for Metaworld benchmarks, more complicated action head
+            self.action_logits = nn.Sequential(
                 self.layer_init(nn.Linear(gru_out_features, 256)),
                 nn.Tanh(),
                 #nn.Dropout(0.2),
@@ -554,13 +541,13 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         if obs.ndim == 1: obs = obs.unsqueeze(0).unsqueeze(1)
         elif obs.ndim == 2: obs = obs.unsqueeze(1)
 
-        # 1. SAVE the 'real' rollout masks so we don't overwrite the agent's current state
+        # Save the 'real' rollout masks so we don't overwrite the agent's current state
         old_in, old_out = self.current_input_mask, self.current_output_mask
         temp_hidden = self.hidden_state.clone() if self.hidden_state is not None else None
 
         means_or_logits = []
         
-        # 2. Loop and generate a NEW mask for every single sample
+        # Loop and generate a new mask for every single sample
         for _ in range(num_samples):
             self.refresh_dropout_masks(obs.shape[0], device) # New mask for this sample
             self.set_hidden_state(temp_hidden)
@@ -571,7 +558,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
             else:
                 means_or_logits.append(dist.logits)
 
-        # 3. RESTORE the original rollout masks
+        # Restore the original rollout masks
         self.current_input_mask, self.current_output_mask = old_in, old_out
         self.set_hidden_state(temp_hidden)
 
@@ -620,9 +607,6 @@ class GRUPolicyNetwork(BasePolicyNetwork):
                 single_state = True
         elif obs.ndim == 3 and obs.shape[1] > 1:
             raise ValueError("Sampling an action should have time dimension 1")
-        #else: # For (N, T, D) Case (Not useful for sampling 1 action, N, 1, D shape ensured before)
-        #    # Only take the last observation for the next prediction and restore (N, 1, D) shape
-        #    last_obs = obs[:, -1, :].unsqueeze(1) 
 
         if self.action_type == "continuous":
             dist = self.forward(obs)
@@ -677,9 +661,6 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         if self.action_type == "continuous":
             log_prob = log_prob.sum(dim=-1)
             entropy = entropy.sum(dim=-1)
-
-        #else:
-        #    log_prob = dist.log_prob(action)
 
         return log_prob, entropy
 
@@ -764,120 +745,6 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         torch.nn.init.constant_(layer.bias, bias_const)
         return layer
     
-    # Monte Carlo Dropout functions
-    #def mc_forward(self, obs, num_samples=20):
-    #    """
-    #    MC Dropout forward pass: runs multiple forward passes with dropout enabled.
-#
-    #    Handles both single observations (D,) and batched observations (N, D).
-#
-    #    Args:
-    #        obs: Observation tensor or numpy array
-    #            - Single: shape (D,) 
-    #            - Batch: shape (N, D)
-    #        num_samples: Number of MC samples (uses self.mc_samples if None)
-#
-    #    Returns:
-    #        dict containing:
-    #            - For continuous: 'means', 'mean_prediction', 'epistemic_uncertainty', 'predictive_std'
-    #            - For discrete: 'logits', 'probs_samples', 'mean_probs', 'prob_variance'
-    #            All arrays match input shape (single or batched)
-    #    """
-#
-    #    device = next(self.parameters()).device
-    #    if not isinstance(obs, torch.Tensor):
-    #        obs = torch.from_numpy(np.array(obs, dtype=np.float32))
-    #    obs = obs.to(device)
-#
-    #    # For a single input
-    #    single_state = False
-    #    if obs.ndim == 1:
-    #        single_state = True
-    #        obs = obs.unsqueeze(0).unsqueeze(1)  # (1, 1, D)
-    #    # For batched inputs, but a single timestep
-    #    elif obs.ndim == 2:
-    #        obs = obs.unsqueeze(1)  # (N, 1, D)
-    #        if obs.shape[0] == 1:
-    #            single_state = True
-    #    elif obs.ndim == 3 and obs.shape[1] > 1:
-    #        raise ValueError("Sampling an action should have time dimension 1")
-    #    #else: # For (N, T, D) Case (Not useful for sampling 1 action, N, 1, D shape ensured before)
-    #    #    # Only take the last observation for the next prediction and restore (N, 1, D) shape
-    #    #    last_obs = obs[:, -1, :].unsqueeze(1) 
-#
-    #    batch_size = obs.shape[0]
-#
-    #    # Enable dropout for MC sampling
-    #    self.train()
-#
-    #    # Save original hidden state for all forward passes
-    #    temp_hidden = self.hidden_state.clone()
-#
-    #    if self.action_type == "continuous":
-    #        # Collect means from multiple forward passes
-    #        means = []
-    #        for _ in range(num_samples):
-    #            self.set_hidden_state(temp_hidden)
-    #            dist = self.forward(obs)
-    #            mean = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
-    #            means.append(mean)
-#
-    #        means = torch.stack(means)  # (num_samples, batch_size, action_dim)
-#
-    #        # Calculate statistics
-    #        mean_prediction = means.mean(dim=0)  # (batch_size, action_dim)
-    #        epistemic_uncertainty = means.var(dim=0)  # (batch_size, action_dim)
-#
-    #        result = {
-    #            'means': means,
-    #            'mean_prediction': mean_prediction,
-    #            'epistemic_uncertainty': epistemic_uncertainty,
-    #            'predictive_std': epistemic_uncertainty.sqrt()
-    #        }
-#
-    #    else:  # discrete
-    #        # Collect logits from multiple forward passes
-    #        logits_samples = []
-    #        for _ in range(num_samples):
-    #            self.set_hidden_state(temp_hidden)
-    #            dist = self.forward(obs)
-    #            logits_samples.append(dist.logits)
-#
-    #        logits_samples = torch.stack(logits_samples)  # (num_samples, batch_size, num_actions)
-#
-    #        # Convert to probabilities
-    #        probs_samples = torch.softmax(logits_samples, dim=-1)
-#
-    #        # Average probabilities
-    #        mean_probs = probs_samples.mean(dim=0)  # (batch_size, num_actions)
-#
-    #        # Variance in probabilities
-    #        prob_variance = probs_samples.var(dim=0)  # (batch_size, num_actions)
-#
-    #        result = {
-    #            'logits': logits_samples,
-    #            'probs_samples': probs_samples,
-    #            'mean_probs': mean_probs,
-    #            'prob_variance': prob_variance
-    #        }
-#
-    #    # Return to eval mode
-    #    #self.eval()
-#
-    #    # Remove batch dimension if input was single observation
-    #    if single_state:
-    #        for key in result:
-    #            if result[key].shape[0] == 1 or result[key].shape[1] == 1:
-    #                # For 'means', 'logits', 'probs_samples': (num_samples, 1, D) -> (num_samples, D)
-    #                if result[key].ndim == 3:
-    #                    result[key] = result[key].squeeze(1)
-    #                # For others: (1, D) -> (D)
-    #                elif result[key].ndim == 2:
-    #                    result[key] = result[key].squeeze(0)
-#
-    #    return result
-#
-#
     def get_mutual_information(self, obs, num_samples=20):
         """
         Compute mutual information for uncertainty estimation.
@@ -953,23 +820,23 @@ class EncoderGRUPolicyNetwork(GRUPolicyNetwork):
         )
         # TODO: add assert statement that checks compatibility between output_size of encoder and input_size of policy_network
         self.encoder = encoder
-        # 1. Store dimensions for slicing
+        # Store dimensions for slicing
         self.obs_dim = obs_dim
         self.meta_dim = self.action_dimension + 1 + 1 # +1 reward, +1 done
 
     def forward(self, network_inputs):
-        #Assumption: Network Inputs is a concatenation in the RL2_network_input_creator style
-        # 3. Extract the components
+        # Assumption: Network Inputs is a concatenation in the RL2_network_input_creator style
+        # Extract the components
         # We take everything up to obs_dim as the observation
         obs = network_inputs[..., :self.obs_dim]
         meta = network_inputs[..., self.obs_dim:] # action, reward, done
         
-        # 4. Encode the observation
+        # Encode the observation
         encoded_obs = self.encoder(obs)
         
-        # 5. Re-concatenate
+        # Re-concatenate
         # new_input shape: [N, (encoded_dim + meta_dim)]
         network_inputs_with_encoded_obs = torch.cat([encoded_obs, meta], dim=-1)
         
-        # 6. Pass to the GRU logic in the parent class
+        # Pass to the GRU logic in the parent class
         return super().forward(network_inputs_with_encoded_obs)

@@ -21,6 +21,8 @@ print(f"Using device: {device}")
 # Create environment
 render_env = gym.make("LunarLander-v3", render_mode="human", continuous=True)
 
+horizon = 500
+
 obs_space = render_env.observation_space
 act_space = render_env.action_space
 
@@ -76,7 +78,7 @@ def simple_network_input_creator(obs, prev_actions, prev_rewards, prev_dones,
 #######################################
 
 # Update this path to your trained model
-model_path = "models/2026-02-04_11-46-17/new_ppo_structure_test_policy.pth"
+model_path = "models/PPO_FF_MC_Lunar_Lander_Dropout_Solved/new_ppo_structure_test_policy.pth"
 
 # Load the trained weights
 policy_network.load_state_dict(torch.load(model_path, map_location=device))
@@ -99,7 +101,7 @@ for episode in range(eval_episodes):
     episode_reward = 0
     done = False
     
-    while not done:
+    for timestep in range(horizon):
         # Convert obs to tensor
         obs_tensor = torch.from_numpy(obs).float().to(device)
         
