@@ -1,87 +1,34 @@
 import torch
 import numpy as np
 import gymnasium as gym
-from gymnasium.vector import AsyncVectorEnv, SyncVectorEnv
-import wandb
-# from .AbstractPolicyNetwork import AbstractPolicyNetwork
-# from .AbstractValueNetwork import AbstractValueNetwork
-# def dummy(x):
-#     return x+1
-def process_trial_trajectory(trial_trajectory_list, device, action_type):
-    """
-    Converts a list of episode trajectories into a single trial trajectory
-    by concatenating along the time dimension.
-
-    Returns:
-        trial_obs, trial_actions, trial_rewards, trial_next_obs,
-        trial_terminateds, trial_truncateds, trial_infos,
-        trial_old_log_probs, trial_entropies
-    """
-
-    obs_list = []
-    actions_list = []
-    rewards_list = []
-    next_obs_list = []
-    terminateds_list = []
-    truncateds_list = []
-    infos_list = []
-    old_log_probs_list = []
-    network_inputs_list = []
-    
-
-    for episode_trajectory in trial_trajectory_list:
-        (
-            obs,
-            actions,
-            rewards,
-            next_obs,
-            terminateds,
-            truncateds,
-            infos,
-            old_log_probs,
-            network_inputs
-        ) = extract_and_make_tensor(episode_trajectory, device, action_type)
-
-        obs_list.append(obs)
-        actions_list.append(actions)
-        rewards_list.append(rewards)
-        next_obs_list.append(next_obs)
-        terminateds_list.append(terminateds)
-        truncateds_list.append(truncateds)
-        infos_list.append(infos)
-        old_log_probs_list.append(old_log_probs)
-        network_inputs_list.append(network_inputs)
-
-    # Concatenate along time dimension (dim=1)
-    trial_obs = torch.cat(obs_list, dim=1)
-    trial_actions = torch.cat(actions_list, dim=1)
-    trial_rewards = torch.cat(rewards_list, dim=1)
-    trial_next_obs = torch.cat(next_obs_list, dim=1)
-    trial_terminateds = torch.cat(terminateds_list, dim=1)
-    trial_truncateds = torch.cat(truncateds_list, dim=1)
-    trial_old_log_probs = torch.cat(old_log_probs_list, dim=1)
-    trial_network_inputs = torch.cat(network_inputs_list, dim=1)  # <- batch-first, T dimension
-
-    # infos are usually a list-of-lists; keep them as-is
-    trial_infos = sum(infos_list, [])
-
-    return (
-        trial_obs,
-        trial_actions,
-        trial_rewards,
-        trial_next_obs,
-        trial_terminateds,
-        trial_truncateds,
-        trial_infos,
-        trial_old_log_probs,
-        trial_network_inputs
-    )
-
-def log_info_in_wandb(information_dict: dict):
-    for key, value in information_dict.items():
-        wandb.log()
 
 def extract_and_make_tensor(trajectories, device, action_type: str):
+    '''
+    Converts a raw trajectory dictionary (collected by run_policy_in_env) into properly shaped
+    and typed tensors ready for use in network updates. All output tensors follow the (N, T, D)
+    convention, where N is the number of environments, T is the number of timesteps, and D is
+    the feature dimension. Scalar quantities (rewards, log probs, terminated, truncated) are
+    shaped (N, T, 1), discrete actions are shaped (N, T), and continuous actions are (N, T, act_dim).
+
+    Args:
+        trajectories (dict): Dictionary of trajectory lists as returned by run_policy_in_env,
+            with keys: "obs", "next_obs", "action", "reward", "terminated", "truncated",
+            "log_prob", "network_inputs", "info".
+        device (torch.device): Device to place the output tensors on.
+        action_type (str): Either "discrete" or "continuous", determines action tensor dtype and shape.
+
+    Returns:
+        tuple:
+            - obs (torch.Tensor): Observations of shape (N, T, obs_dim).
+            - actions (torch.Tensor): Actions of shape (N, T) for discrete or (N, T, act_dim) for continuous.
+            - rewards (torch.Tensor): Rewards of shape (N, T, 1).
+            - next_obs (torch.Tensor): Next observations of shape (N, T, obs_dim).
+            - terminateds (torch.Tensor): Terminal flags of shape (N, T, 1), dtype bool.
+            - truncateds (torch.Tensor): Truncation flags of shape (N, T, 1), dtype bool.
+            - infos (list): Raw info dicts, unchanged from the trajectory buffer.
+            - log_probs (torch.Tensor): Log probabilities of shape (N, T, 1).
+            - network_inputs (torch.Tensor): Network inputs of shape (N, T+1, input_dim).
+    '''
     def to_tensor_and_format(x, device, name, dtype=torch.float32, is_scalar=False):
         # Handle if x is already a list/stack of tensors
         if isinstance(x, list) and len(x) > 0 and isinstance(x[0], torch.Tensor):
@@ -96,6 +43,7 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
                 x = x.unsqueeze(-1) # -> (1,T,1)
             else: #(dim)
                 x = x.unsqueeze(0).unsqueeze(0)
+
         elif x.ndim == 2:
             # Either [T, N] (scalar trajectories) or [N, F] (single env)
             if (not is_scalar):
@@ -107,11 +55,6 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
         elif x.ndim == 3:
             # Already [T, N, F] -> transpose to [N, T, F]
             x = x.transpose(0, 1)
-            
-        # elif x.ndim == 4: #Assumption: We are in RL2 and get something with (Episodes_per_trial, N,T,D). We want to concatenate to (N, E*T,D) since i.e. concatenate all the episodes on the time dimension
-        #     x = x.transpose(0,1) # -> (N,E,T,D)
-        #     N, E, T, D = x.shape
-        #     x = x.reshape(N,E*T,D)
 
         else:
             raise ValueError(f"Unexpected ndim for {name}: {x.ndim}, shape: {x.shape}")
@@ -120,6 +63,7 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
     # Observations / features
     obs = to_tensor_and_format(trajectories["obs"], device, "obs", dtype=torch.float32, is_scalar=False)
     next_obs = to_tensor_and_format(trajectories["next_obs"], device, "next_obs",  dtype=torch.float32, is_scalar=False)
+
     if action_type == "continuous":
         actions = to_tensor_and_format(
             trajectories["action"],
@@ -127,6 +71,7 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
             dtype=torch.float32,
             is_scalar=False
         )
+
     elif action_type == "discrete":
         actions = to_tensor_and_format(
             trajectories["action"],
@@ -134,9 +79,9 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
             dtype=torch.long,
             is_scalar=True   # IMPORTANT
         ).squeeze(-1)        # (N,T,1) → (N,T)
+
     else:
         raise ValueError(f"Unknown action_type: {action_type}")
-    #entropies = to_tensor_and_format(trajectories["entropies"], device, dtype=torch.float32, is_scalar=False)
 
     # Scalars
     rewards = to_tensor_and_format(trajectories["reward"], device, "reward", dtype=torch.float32, is_scalar=True)
@@ -151,21 +96,64 @@ def extract_and_make_tensor(trajectories, device, action_type: str):
 
 def build_optimizers(policy, value_network, 
                      policy_optimizer_args, value_optimizer_args,
-                     default_optimizer_cls=torch.optim.Adam):
-    default_args = {"lr": 3e-4, "weight_decay": 0.0, "betas": (0.9, 0.999)}
+                     default_optimizer_cls=torch.optim.AdamW
+                     ):
+    '''
+    Constructs AdamW optimizers for the policy and value networks, merging any user-provided
+    arguments with sensible defaults. If no optimizer args are provided, both optimizers are
+    built with lr=3e-4, weight_decay=0.0, and betas=(0.9, 0.999).
+
+    Args:
+        policy (nn.Module): The policy network whose parameters will be optimized.
+        value_network (nn.Module): The value network whose parameters will be optimized.
+        policy_optimizer_args (dict or None): Keyword arguments to override defaults for the
+            policy optimizer (e.g. {"lr": 1e-4}). Pass None to use defaults.
+        value_optimizer_args (dict or None): Keyword arguments to override defaults for the
+            value optimizer (e.g. {"lr": 1e-4}). Pass None to use defaults.
+        default_optimizer_cls (torch.optim.Optimizer): Optimizer class to use for both networks.
+            Defaults to torch.optim.AdamW.
+
+    Returns:
+        tuple(torch.optim.Optimizer, torch.optim.Optimizer):
+            - policy_optimizer: Optimizer for the policy network.
+            - value_optimizer: Optimizer for the value network.
+    '''
+    
+    default_args = {"lr": 3e-4, "weight_decay": 0.0, "betas": (0.9, 0.999),}
+
     # Merge user args with defaults
     policy_args = default_args.copy()
+
     if policy_optimizer_args:
         policy_args.update(policy_optimizer_args)
     value_args = default_args.copy()
+
     if value_optimizer_args:
         value_args.update(value_optimizer_args)
-    policy_optimizer = default_optimizer_cls(policy.parameters(), **policy_args)
-    value_optimizer = default_optimizer_cls(value_network.parameters(), **value_args)
+
+    policy_params = policy.parameters()
+    value_params = value_network.parameters()
+    policy_optimizer = default_optimizer_cls(policy_params, **policy_args)
+    value_optimizer = default_optimizer_cls(value_params, **value_args)
+
     return policy_optimizer, value_optimizer
 
 
 def determine_action_type(env):
+    '''
+    Determines whether the environment's action space is discrete or continuous.
+    Handles both vectorised environments (with single_action_space) and standard
+    single environments.
+
+    Args:
+        env (gym.Env): The environment to inspect. Can be a standard gym.Env or a
+            vectorised environment with a single_action_space attribute.
+
+    Returns:
+        str: "discrete" for gym.spaces.Discrete action spaces,
+             "continuous" for gym.spaces.Box action spaces.
+    '''
+
     if hasattr(env, "single_action_space"):
         act_space = env.single_action_space
     else:
@@ -179,6 +167,22 @@ def determine_action_type(env):
     return act_type
 
 def discrete_determine_number_of_possible_actions(env):
+    '''
+    Returns the number of actions for the environment's action space.
+
+    - Discrete: returns the number of discrete actions (space.n).
+    - Continuous (Box): returns the dimensionality of the action space (space.shape[0]).
+
+    Handles both vectorised environments (with single_action_space) and standard
+    single environments.
+
+    Args:
+        env (gym.Env): The environment to inspect.
+
+    Returns:
+        int: Number of discrete actions or dimensionality of the continuous action space.
+    '''
+    
     space = getattr(env, "single_action_space", env.action_space)
 
     if isinstance(space, gym.spaces.Discrete):
@@ -188,14 +192,20 @@ def discrete_determine_number_of_possible_actions(env):
     else:
         raise ValueError(f"Unsupported action space: {type(space)}")
 
-
-
 def determine_action_number(env):
     """
     Compute action dimension for RL² input using your helper functions.
     
     - Discrete: act_dim = number of possible actions (for one-hot)
     - Continuous: act_dim = Box shape[0]
+
+    Args:
+        env (gym.Env): The environment to inspect. Can be a standard gym.Env or a
+            vectorised environment with a single_action_space attribute.
+
+    Returns:
+        int: Action dimension — number of discrete actions for discrete spaces,
+             or action vector length for continuous spaces.
     """
     act_type = determine_action_type(env)
     
@@ -208,5 +218,3 @@ def determine_action_number(env):
             act_dim = env.action_space.shape[0]
     
     return act_dim
-
-

@@ -2,6 +2,9 @@ import random
 from dataclasses import dataclass
 from typing import Optional
 import gymnasium as gym
+import wandb
+import numpy as np
+import torch
 
 
 @dataclass
@@ -26,21 +29,30 @@ class TaskFactory:
 
     def sample(self):
         """
-        Return new environment instance(s) for a random task.
+        Return new environment instance(s) with randomly sampled tasks.
         - num_envs=1 -> single env
-        - num_envs>1 -> AsyncVectorEnv with copies of the same task
+        - num_envs>1 -> AsyncVectorEnv with multiple tasks, one per env
         """
-        # Sample a single task spec using weights
         weights = [t.weight for t in self.task_specs]
-        spec = random.choices(self.task_specs, weights=weights, k=1)[0]
-
         if self.num_envs == 1:
-            return spec.make()
+           spec = random.choices(self.task_specs, weights=weights, k=1)[0]
+           return spec.make()
         else:
-            # create the same environment multiple times
-            env_fns = [lambda spec=spec: spec.make() for _ in range(self.num_envs)]
-            return gym.vector.AsyncVectorEnv(env_fns)
+           specs = random.choices(
+               self.task_specs,
+               weights=weights,
+               k=self.num_envs
+           )
     
+           env_fns = [
+               (lambda spec=spec: spec.make())
+               for spec in specs
+           ]
+    
+           return gym.vector.AsyncVectorEnv(env_fns)
+    
+
+    ## Outdated and unnecessary
     def max_obs_dim(self):
         """Return the largest observation dimension among all tasks."""
         max_dim = 0
@@ -56,5 +68,3 @@ class TaskFactory:
                 max_dim = obs_dim
                 max_obs_space = obs_space
         return max_dim, max_obs_space
-
-    

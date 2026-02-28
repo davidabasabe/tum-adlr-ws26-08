@@ -106,6 +106,13 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
         """
         Forward pass through the network. Primarily used as a subroutine of
         `sample_probabilistic_action` and `get_deterministic_argmax_action`. --> use these for getting an action
+
+        Args:
+            obs (np.ndarray or torch.Tensor): Observation input of shape (D,) or (N, D).
+
+        Returns:
+            torch.distributions.Distribution: Action distribution — Normal for continuous,
+                Categorical for discrete action spaces.
         """
         device = next(self.parameters()).device
         if not isinstance(obs, torch.Tensor):
@@ -132,13 +139,12 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
         - Discrete: samples from a categorical distribution defined by action probabilities.
 
         Args:
-            state (np.ndarray or torch.Tensor): Observation/state from the environment.
+            obs (np.ndarray or torch.Tensor): Observation/state from the environment.
 
         Returns:
             tuple(numpy.array, torch.Tensor):
-                - action: sampled action tensor
+                - action: sampled action as a numpy array
                 - log_prob: log probability of the sampled action
-                - entropies: tensor of entropies
         """
         device = next(self.parameters()).device
     
@@ -152,14 +158,10 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
         if single_state:
             obs = obs.unsqueeze(0) # -> (N,D)
 
-        # no checking for ndim still works
-
         if self.action_type == "continuous":
             dist = self.forward(obs)
             actions = dist.sample()
             log_probs = dist.log_prob(actions).sum(dim=-1)  # Sum over action dims
-            # Change on 19.1.2026: commented next line
-            #actions = torch.clamp(actions, self.action_lowerbounds, self.action_upperbounds)
 
             
         else:  # discrete and multidiscrete
@@ -182,6 +184,20 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
     
     def get_log_prob_and_entropy(self, obs, action):
 
+        """
+        Computes the log probability and entropy of given actions under the current policy.
+
+        Args:
+            obs (np.ndarray or torch.Tensor): Observation input of shape (N, D) or (N*T, D).
+            action (np.ndarray or torch.Tensor): Actions to evaluate, of shape (N,) for discrete
+                or (N, act_dim) for continuous action spaces.
+
+        Returns:
+            tuple(torch.Tensor, torch.Tensor):
+                - log_prob: Log probabilities of the given actions.
+                - entropy: Entropy of the action distribution.
+        """
+
         device = next(self.parameters()).device
         if not torch.is_tensor(obs):
             obs = np.array(obs, dtype=np.float32)
@@ -193,6 +209,7 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
                 action = torch.tensor(action, dtype=torch.long).to(device)
             else:
                 action = torch.tensor(action, dtype=torch.float32).to(device)
+
         else:
             if self.action_type == "discrete":
                 action = action.long().to(device)
@@ -221,33 +238,40 @@ class FeedForwardPolicyNetwork(BasePolicyNetwork):
         - Discrete: returns the action with highest probability (argmax).
 
         Args:
-            state (np.ndarray or torch.Tensor): Observation/state from the environment.
+            observation (np.ndarray or torch.Tensor): Observation/state from the environment.
 
         Returns:
             numpy array or int: Deterministic action
         """
 
         device = next(self.parameters()).device
+
         if not torch.is_tensor(observation):
             observation = torch.tensor(observation, dtype=torch.float32)
+
         observation = observation.to(device)
 
         single_env = False
+
         if observation.ndim == 1: # (D,)
             observation = observation.unsqueeze(0) # -> (N,D)
             single_env = True
 
         dist = self.forward(observation)
+
         if self.action_type == "continuous": 
             action = torch.clamp(dist.mean, self.action_lowerbounds, self.action_upperbounds)
+
         else: #(discrete and multidiscrete)
             action = torch.argmax(dist.probs, dim=-1)
     
         action = action.detach().cpu()
     
         if single_env:
+
             if self.action_type == "continuous":
                 return action.squeeze(0).numpy()
+            
             else:
                 return action.item()
         
@@ -258,7 +282,8 @@ class GRUPolicyNetwork(BasePolicyNetwork):
 
     def __init__(self,
                  action_space: gym.spaces,
-                 gru_net
+                 gru_net,
+                 use_layer_norm=True
     ):
         super().__init__(
             action_space=action_space,
@@ -267,19 +292,61 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         self.gru_net = gru_net
         gru_out_features = self.gru_net.hidden_size
 
+        # Add Layer Normalization if wanted
+        self.use_layer_norm = use_layer_norm
+        if self.use_layer_norm:
+            self.layer_norm = nn.LayerNorm(gru_out_features)
+
+        for name, param in self.gru_net.named_parameters():
+            if "bias" in name:
+                nn.init.constant_(param, 0)
+            elif "weight" in name:
+                nn.init.orthogonal_(param, 1.0)
+
         # Output layer
         if self.action_type == "continuous":
-            self.action_mean = nn.Linear(gru_out_features, self.action_dimension)
-            self.log_std = nn.Parameter(torch.zeros(self.action_dimension))
+
+            self.action_mean = nn.Sequential(
+                self.layer_init(nn.Linear(gru_out_features, 128)),
+                nn.Tanh(),
+                self.layer_init(nn.Linear(128, 128)),
+                nn.Tanh(),
+                self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
+            )
+
+            #self.log_std=nn.Sequential(
+            #    self.layer_init(nn.Linear(gru_out_features, 128)),
+            #    nn.Tanh(),
+            #    self.layer_init(nn.Linear(128, self.action_dimension), std=0.01))
+            self.log_std=nn.Parameter(torch.zeros(self.action_dimension))
         else:
-            self.action_logits = nn.Linear(gru_out_features, self.action_dimension)
+            self.action_logits = nn.Sequential(
+                self.layer_init(nn.Linear(gru_out_features, 128)),
+                nn.Tanh(),
+                self.layer_init(nn.Linear(128, 128)),
+                nn.Tanh(),
+                self.layer_init(nn.Linear(128, self.action_dimension), std=0.01),
+            )
 
         self.hidden_state = None
 
     def set_hidden_state(self, hidden_state):
+        """
+        Manually sets the GRU hidden state.
+
+        Args:
+            hidden_state (torch.Tensor): Hidden state tensor of shape (num_layers, N, hidden_size).
+        """
         self.hidden_state = hidden_state
 
     def get_hidden_state(self):
+        """
+        Returns the current GRU hidden state.
+
+        Returns:
+            torch.Tensor or None: Current hidden state of shape (num_layers, N, hidden_size),
+                or None if not yet initialised.
+        """
         return self.hidden_state
     
     def forward(self, obs):
@@ -288,6 +355,14 @@ class GRUPolicyNetwork(BasePolicyNetwork):
 
         obs: (N, T, D) or (N, 1, D) for single-step
         h: (num_layers, N, hidden_dim)
+
+        Args:
+            obs (np.ndarray or torch.Tensor): Input tensor of shape (N, T, D) or (N, 1, D)
+                for single-step inference.
+
+        Returns:
+            torch.distributions.Distribution: Action distribution — Normal for continuous,
+                Categorical for discrete action spaces.
         """
 
         device = next(self.parameters()).device
@@ -298,14 +373,15 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         # Pass through GRU
         out, self.hidden_state = self.gru_net(obs, self.hidden_state)  # out: (N, T, H)
 
-        # Take last timestep hidden state
-        #last_out = out[:, -1, :]  # (N, H) In GRU, the last hidden state is the output of the network 
-        #-> no differentiation between h and output
+        # Apply Layer Normalization
+        if self.use_layer_norm:
+            out = self.layer_norm(out)  # Normalize along the hidden_size dimension
 
         # Compute action outputs
         if self.action_type == "continuous":
             mean = self.action_mean(out)
-            std = torch.exp(self.log_std)
+            std = torch.exp(self.log_std) # In older architecture, log_std are simply nn.Parameters. In newer, log_std are a couple of layers
+            #std = torch.exp(self.log_std(out))
             dist = Normal(mean, std)
         else:
             logits = self.action_logits(out)
@@ -320,13 +396,12 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         - Discrete: samples from a categorical distribution defined by action probabilities.
 
         Args:
-            state (np.ndarray or torch.Tensor): Observation/state from the environment.
+            obs (np.ndarray or torch.Tensor): Observation/state from the environment.
 
         Returns:
             tuple(numpy.array, torch.Tensor):
-                - action: sampled action tensor
+                - action: sampled action as a numpy array
                 - log_prob: log probability of the sampled action
-                - entropies: tensor of entropies
         """
         device = next(self.parameters()).device
     
@@ -340,16 +415,17 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         if obs.ndim == 1:
             single_state = True
             obs = obs.unsqueeze(0).unsqueeze(1)  # (1, 1, D)
+
         # For batched inputs, but a single timestep
         elif obs.ndim == 2:
             obs = obs.unsqueeze(1)  # (N, 1, D)
+
+            # In case it is still a batched environment but with only one environment inside
             if obs.shape[0] == 1:
                 single_state = True
+
         elif obs.ndim == 3 and obs.shape[1] > 1:
             raise ValueError("Sampling an action should have time dimension 1")
-        #else: # For (N, T, D) Case (Not useful for sampling 1 action, N, 1, D shape ensured before)
-        #    # Only take the last observation for the next prediction and restore (N, 1, D) shape
-        #    last_obs = obs[:, -1, :].unsqueeze(1) 
 
         if self.action_type == "continuous":
             dist = self.forward(obs)
@@ -380,6 +456,21 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         return actions, log_probs
     
     def get_log_prob_and_entropy(self, obs, action):
+
+        """
+        Computes the log probability and entropy of given actions under the current policy.
+
+        Args:
+            obs (np.ndarray or torch.Tensor): Input tensor of shape (N, T, D).
+            action (np.ndarray or torch.Tensor): Actions to evaluate, of shape (N, T) for discrete
+                or (N, T, act_dim) for continuous action spaces.
+
+        Returns:
+            tuple(torch.Tensor, torch.Tensor):
+                - log_prob: Log probabilities of the given actions, of shape (N, T).
+                - entropy: Entropy of the action distribution, of shape (N, T).
+        """
+
         device = next(self.parameters()).device
         if not torch.is_tensor(obs):
             obs = np.array(obs, dtype=np.float32)
@@ -401,12 +492,10 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         entropy = dist.entropy()
         log_prob = dist.log_prob(action)
         log_prob = log_prob.squeeze(1)
+
         if self.action_type == "continuous":
             log_prob = log_prob.sum(dim=-1)
             entropy = entropy.sum(dim=-1)
-
-        #else:
-        #    log_prob = dist.log_prob(action)
 
         return log_prob, entropy
 
@@ -419,7 +508,7 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         - Discrete: returns the action with highest probability (argmax).
 
         Args:
-            state (np.ndarray or torch.Tensor): Observation/state from the environment.
+            observation (np.ndarray or torch.Tensor): Observation/state from the environment.
 
         Returns:
             numpy array or int: Deterministic action
@@ -480,9 +569,83 @@ class GRUPolicyNetwork(BasePolicyNetwork):
         return h0
     
     def reset_hidden_state(self, batch_size, device=None):
+        """
+        Resets the hidden state to zeros.
+
+        Args:
+            batch_size (int): Number of sequences/environments in the batch.
+            device (torch.device, optional): Device for the hidden state tensor.
+                Defaults to the GRU's parameters device.
+        """
         self.hidden_state = self.init_hidden_state(batch_size=batch_size, device=device)
 
     def detach_hidden_state(self):
         """Detach hidden state from computation graph for truncated BPTT"""
         if self.hidden_state is not None:
             self.hidden_state = self.hidden_state.detach()
+
+    def layer_init(self, layer, std=np.sqrt(2), bias_const=0.0):
+        """
+        Initialises a linear layer with orthogonal weight initialisation and constant bias.
+
+        Args:
+            layer (nn.Linear): The linear layer to initialise.
+            std (float): Standard deviation scaling for orthogonal initialisation. Defaults to sqrt(2).
+            bias_const (float): Constant value to initialise biases to. Defaults to 0.0.
+
+        Returns:
+            nn.Linear: The initialised layer.
+        """
+        torch.nn.init.orthogonal_(layer.weight, std)
+        torch.nn.init.constant_(layer.bias, bias_const)
+        return layer
+    
+
+class EncoderGRUPolicyNetwork(GRUPolicyNetwork):
+    def __init__(self,
+                 action_space: gym.spaces,
+                 gru_net,
+                 encoder,
+                 obs_dim,
+                 use_layer_norm=True):
+        super().__init__(
+            gru_net=gru_net,
+            use_layer_norm=use_layer_norm,
+            action_space=action_space
+        )
+        # TODO: add assert statement that checks compatibility between output_size of encoder and input_size of policy_network
+        self.encoder = encoder
+
+        # Store dimensions for slicing
+        self.obs_dim = obs_dim
+        self.meta_dim = self.action_dimension + 1 + 1 # +1 reward, +1 done
+
+    def forward(self, network_inputs):
+        """
+        Forward pass that encodes the observation component of the network input before
+        passing it to the parent GRU policy. Assumes network inputs follow the RL²
+        concatenation format: [obs, action, reward, done].
+
+        Args:
+            network_inputs (torch.Tensor): Combined input tensor of shape (N, T, obs_dim + meta_dim),
+                where meta_dim = action_dimension + 2 (reward and done).
+
+        Returns:
+            torch.distributions.Distribution: Action distribution — Normal for continuous,
+                Categorical for discrete action spaces.
+        """
+        # Assumption: Network Inputs is a concatenation in the RL2_network_input_creator style
+        # Extract the components
+        # We take everything up to obs_dim as the observation
+        obs = network_inputs[..., :self.obs_dim]
+        meta = network_inputs[..., self.obs_dim:] # action, reward, done
+        
+        # Encode the observation
+        encoded_obs = self.encoder(obs)
+        
+        # Re-concatenate
+        # new_input shape: [N, (encoded_dim + meta_dim)]
+        network_inputs_with_encoded_obs = torch.cat([encoded_obs, meta], dim=-1)
+        
+        # Pass to the GRU logic in the parent class
+        return super().forward(network_inputs_with_encoded_obs)
