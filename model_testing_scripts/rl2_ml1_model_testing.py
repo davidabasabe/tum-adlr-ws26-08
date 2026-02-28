@@ -26,9 +26,9 @@ USE_WANDB       = False   # True → log to W&B
 network_input_creator = RL2_policy_input_creator
 
 # Eval settings
-EVAL_TRIALS        = 5    # number of trials
+EVAL_TRIALS        = 1    # number of trials
 EPISODES_PER_TRIAL = 10   # episodes per trial (hidden state persists within trial)
-HORIZON            = 300
+HORIZON            = 500
 N_ENVS             = 30   # parallel envs (RENDER=False only)
 
 MODEL_PATH = "models/metaworld_rl2_vanilla_ml1/metaworld_pick-place-v3_rl2_policy.pth"

@@ -2,6 +2,7 @@
 RL2/eval_utils.py
 
 Reusable evaluation functions for policy networks.
+
 - evaluate_rendered           : single fixed env, human rendering (qualitative)
 - evaluate_rendered_multitask : iterates over a task list, one rendered env per
                                 task — useful for MT/multi-goal visualisation
@@ -18,10 +19,10 @@ network_input_creator signature (same as training):
 
 Returns
 -------
-All functions return a results dict. W&B logging is intentionally not done
-here — handle it in the calling script so this file stays dependency-free.
-The returned dicts contain everything needed to replicate the W&B logging
-pattern used in the original training scripts.
+All functions return a results dict. W&B logging is intentionally not done here —
+handle it in the calling script so this file stays dependency-free. The returned
+dicts contain everything needed to replicate the W&B logging pattern used in the
+original training scripts.
 """
 
 import random
@@ -147,8 +148,9 @@ def evaluate_rendered(
             done = terminated or truncated
             step_count += 1
 
-            if info.get("success"):
-                ever_succeeded = True
+            # Match training script: check key existence, use `or` to latch True
+            if 'success' in info:
+                ever_succeeded = ever_succeeded or bool(info['success'])
 
             prev_actions, prev_rewards, prev_dones = _update_prev_tensors(
                 action, reward, done, action_type, num_actions, 1, device
@@ -276,8 +278,9 @@ def evaluate_rendered_rl2(
                 done = terminated or truncated
                 step_count += 1
 
-                if info.get("success"):
-                    ever_succeeded = True
+                # Match training script: check key existence, use `or` to latch True
+                if 'success' in info:
+                    ever_succeeded = ever_succeeded or bool(info['success'])
 
                 prev_actions, prev_rewards, prev_dones = _update_prev_tensors(
                     action, reward, done, action_type, num_actions, 1, device
@@ -402,8 +405,9 @@ def evaluate_rendered_multitask(
                 done = terminated or truncated
                 step_count += 1
 
-                if info.get("success"):
-                    ever_succeeded = True
+                # Match training script: check key existence, use `or` to latch True
+                if 'success' in info:
+                    ever_succeeded = ever_succeeded or bool(info['success'])
 
                 prev_actions, prev_rewards, prev_dones = _update_prev_tensors(
                     action, reward, done, action_type, num_actions, 1, device
@@ -455,127 +459,143 @@ def evaluate_rendered_multitask(
 
 
 # ---------------------------------------------------------------------------
-# Batched PPO evaluation  (no rendering, hidden state resets every episode)
+# Batched PPO evaluation  (no rendering, n_envs parallel AsyncVectorEnv,
+#                           hidden state resets every episode)
 # ---------------------------------------------------------------------------
 
 def evaluate_batched(
     policy_network,
     network_input_creator: Callable,
+    env_cls,
     *,
+    n_envs: int = 60,
     eval_episodes: int = 20,
     horizon: int = 500,
     evaluate_inside_distribution: bool = True,
     train_tasks=None,
     test_tasks=None,
-    env_cls=None,
-    task_factory=None,
     device: torch.device = torch.device("cpu"),
 ) -> dict:
     """
-    Run *eval_episodes* independent episodes without rendering. A fresh task
-    is sampled and a fresh env is created for each episode. Hidden state is
-    reset every episode — standard PPO evaluation protocol.
+    Run *eval_episodes* episodes across *n_envs* parallel envs (AsyncVectorEnv),
+    matching the training setup. Each episode resets all envs and the hidden
+    state — standard PPO evaluation protocol.
+
+    Success is reported as the percentage of envs in the batch that ever
+    achieved success during the episode, not a binary 0/100 for the whole batch.
 
     Parameters
     ----------
     policy_network              : policy network (must support reset_hidden_state)
     network_input_creator       : callable — same signature as used in training
-    eval_episodes               : total number of independent episodes to run
-    horizon                     : max steps per episode
-    evaluate_inside_distribution: True → sample train tasks, False → test tasks
-    train_tasks / test_tasks    : lists of MetaWorld task objects
     env_cls                     : MetaWorld env class
-    task_factory                : TaskFactory (used when in-distribution)
+    n_envs                      : number of parallel envs — should match training
+    eval_episodes               : number of independent episodes (each runs n_envs)
+    horizon                     : max steps per episode
+    evaluate_inside_distribution: True → sample train_tasks, False → test_tasks
+    train_tasks / test_tasks    : lists of MetaWorld task objects
     device                      : torch device
 
     Returns
     -------
     dict with keys:
-        episode_rewards      list[float]
-        episode_success_pcts list[float]
-        episode_steps        list[int]
+        episode_mean_rewards  list[float]   mean reward across envs per episode
+        episode_success_pcts  list[float]   % of envs that ever succeeded per episode
+        episode_steps         list[int]
         mean_reward, std_reward, success_rate (%)
     """
+    assert train_tasks is not None or test_tasks is not None, \
+        "Provide train_tasks or test_tasks."
     if not evaluate_inside_distribution:
-        assert test_tasks is not None and env_cls is not None, (
-            "Provide test_tasks and env_cls for out-of-distribution evaluation."
-        )
+        assert test_tasks is not None, \
+            "Provide test_tasks for out-of-distribution evaluation."
 
-    episode_rewards:      list[float] = []
+    tasks = train_tasks if evaluate_inside_distribution else test_tasks
+    dist_label = "IN-dist" if evaluate_inside_distribution else "OOD"
+
+    from gymnasium.vector import AsyncVectorEnv
+
+    def make_env():
+        env = env_cls()
+        env.set_task(random.choice(tasks))
+        return env
+
+    episode_mean_rewards: list[float] = []
     episode_success_pcts: list[float] = []
     episode_steps:        list[int]   = []
 
     policy_network.eval()
-    dist_label = "IN-dist" if evaluate_inside_distribution else "OOD"
 
     for episode in range(eval_episodes):
-        # Fresh task and env every episode
-        if evaluate_inside_distribution:
-            envs = task_factory.sample()
-            env  = envs.envs[0] if hasattr(envs, "envs") else envs
-        else:
-            task = test_tasks[np.random.randint(len(test_tasks))]
-            env  = env_cls()
-            env.set_task(task)
+        vec_env = AsyncVectorEnv([make_env for _ in range(n_envs)])
 
-        num_actions = determine_action_number(env)
-        action_type = determine_action_type(env)
+        num_actions = determine_action_number(vec_env)
+        action_type = determine_action_type(vec_env)
 
-        obs, _ = env.reset()
-        episode_reward = 0.0
-        ever_succeeded = False
-        done = False
-        step_count = 0
+        obs, _ = vec_env.reset()
+        obs = torch.from_numpy(obs).float().to(device)
+
+        episode_rewards = np.zeros(n_envs)
+        ever_succeeded  = np.zeros(n_envs, dtype=bool)
+        done            = np.zeros(n_envs, dtype=bool)
+        step_count      = 0
 
         # Reset hidden state every episode — PPO protocol
-        policy_network.reset_hidden_state(batch_size=1, device=device)
-        prev_actions, prev_rewards, prev_dones = _init_prev_tensors(env, 1, device)
+        policy_network.reset_hidden_state(batch_size=n_envs, device=device)
+        prev_actions, prev_rewards, prev_dones = _init_prev_tensors(vec_env, n_envs, device)
         network_input = network_input_creator(
             obs, prev_actions, prev_rewards, prev_dones,
             action_type, num_actions, device=device,
         )
 
-        while not done and step_count < horizon:
+        while not done.all() and step_count < horizon:
             with torch.no_grad():
-                action = policy_network.get_deterministic_argmax_action(network_input)
+                actions = policy_network.get_deterministic_argmax_action(network_input)
 
-            next_obs, reward, terminated, truncated, info = env.step(action)
-            episode_reward += reward
-            done = terminated or truncated
+            next_obs, rewards, terminateds, truncateds, infos = vec_env.step(actions)
+            rewards     = np.array(rewards)
+            terminateds = np.array(terminateds)
+            truncateds  = np.array(truncateds)
+            episode_rewards += rewards
+
+            # Percentage of envs that ever succeeded — matches evaluate_batched_rl2
+            if 'success' in infos:
+                ever_succeeded = ever_succeeded | np.array(infos['success']).astype(bool)
+
+            done = terminateds | truncateds
             step_count += 1
 
-            if info.get("success"):
-                ever_succeeded = True
-
+            obs = torch.from_numpy(next_obs).float().to(device)
             prev_actions, prev_rewards, prev_dones = _update_prev_tensors(
-                action, reward, done, action_type, num_actions, 1, device
+                actions, rewards, done, action_type, num_actions, n_envs, device
             )
             network_input = network_input_creator(
-                next_obs, prev_actions, prev_rewards, prev_dones,
+                obs, prev_actions, prev_rewards, prev_dones,
                 action_type, num_actions, device=device,
             )
-            obs = next_obs
 
-        env.close()
+        vec_env.close()
 
-        success_pct = 100.0 if ever_succeeded else 0.0
-        episode_rewards.append(episode_reward)
+        mean_reward = float(np.mean(episode_rewards))
+        success_pct = float(ever_succeeded.mean() * 100)
+
+        episode_mean_rewards.append(mean_reward)
         episode_success_pcts.append(success_pct)
         episode_steps.append(step_count)
 
         print(
             f"[Batched {dist_label}] Episode {episode + 1}/{eval_episodes} | "
-            f"Reward: {episode_reward:.2f} | "
-            f"Success: {success_pct:.1f}% | "
+            f"Mean Reward: {mean_reward:.2f} | "
+            f"Success: {success_pct:.1f}% ({int(ever_succeeded.sum())}/{n_envs} envs) | "
             f"Steps: {step_count}"
         )
 
     results = dict(
-        episode_rewards=episode_rewards,
+        episode_mean_rewards=episode_mean_rewards,
         episode_success_pcts=episode_success_pcts,
         episode_steps=episode_steps,
-        mean_reward=float(np.mean(episode_rewards)),
-        std_reward=float(np.std(episode_rewards)),
+        mean_reward=float(np.mean(episode_mean_rewards)),
+        std_reward=float(np.std(episode_mean_rewards)),
         success_rate=float(np.mean(episode_success_pcts)),
     )
     _print_summary("Batched", results, eval_episodes)
@@ -680,8 +700,9 @@ def evaluate_batched_rl2(
                 truncateds  = np.array(truncateds)
                 episode_rewards += rewards
 
-                if "success" in infos:
-                    ever_succeeded |= np.array(infos["success"]).astype(bool)
+                # Match training script: check key existence, use `or` to latch True
+                if 'success' in infos:
+                    ever_succeeded = ever_succeeded | np.array(infos['success']).astype(bool)
 
                 done = terminateds | truncateds
                 step_count += 1

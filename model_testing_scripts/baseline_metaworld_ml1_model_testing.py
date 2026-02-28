@@ -18,7 +18,7 @@ from RL2.eval_utils import evaluate_rendered, evaluate_batched
 # ===========================================================================
 
 RENDER          = True    # True → rendered single env | False → batched (no render)
-IN_DISTRIBUTION = True    # True → train tasks         | False → OOD test tasks
+IN_DISTRIBUTION = False    # True → train tasks         | False → OOD test tasks
 USE_WANDB       = False   # True → log to W&B
 
 # Pick whichever input creator matches how this model was trained

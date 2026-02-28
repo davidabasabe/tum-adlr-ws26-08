@@ -15,34 +15,26 @@ from RL2.PolicyNetwork import EncoderGRUPolicyNetwork
 from RL2.eval_utils import evaluate_rendered_multitask, evaluate_batched
 
 # ===========================================================================
-#  FLAGS  —  change these to control evaluation behaviour
+#  FLAGS
 # ===========================================================================
 
-RENDER          = True    # True → rendered, iterates task list | False → batched no-render
-IN_DISTRIBUTION = False   # True → train tasks                  | False → held-out test tasks
-USE_WANDB       = False   # True → log to W&B
+RENDER          = True
+IN_DISTRIBUTION = False
+USE_WANDB       = False
 
-# Pick whichever input creator matches how this model was trained
-# Network input creator for feedforward networks (no recurrence)
 def simple_network_input_creator(obs, prev_actions, prev_rewards, prev_dones, 
                                   action_type, num_actions, device=None):
-    """
-    For feedforward networks, we just return the observation as-is.
-    The network's forward_preprocess will handle shape conversions.
-    """
-    # Just return the raw observation - let the network handle preprocessing
-    # This ensures we don't double-preprocess
     return obs
 
 network_input_creator = simple_network_input_creator
 
-# Eval settings
-NUM_TASKS         = 10    # task variations to iterate through (RENDER=True only)
-EPISODES_PER_TASK = 1     # episodes per task (RENDER=True only)
-EVAL_EPISODES     = 20    # total independent episodes (RENDER=False only)
-HORIZON           = 200
+NUM_TASKS         = 10
+EPISODES_PER_TASK = 1
+EVAL_EPISODES     = 20
+HORIZON           = 500
+NUM_ENVS          = 30
 
-MODEL_PATH = "models/metaworld_mt1_id_vs_ood_model/metaworld_mt1_pick-place-v3_ppo_policy.pth"
+MODEL_PATH = "models/metaworld_mt1_2026-02-27_16-50-39/metaworld_mt1_pick-place-v3_ppo_policy.pth"
 TASK_NAME  = "pick-place-v3"
 
 # ===========================================================================
@@ -52,11 +44,10 @@ TASK_NAME  = "pick-place-v3"
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print(f"Using device: {device}")
 
-mt1       = metaworld.MT1(TASK_NAME)
+mt1       = metaworld.MT1(TASK_NAME, seed=42)
 env_cls   = mt1.train_classes[TASK_NAME]
 all_tasks = list(mt1.train_tasks)
 
-# Reproduce the same train/test split used during training
 NUM_TEST_TASKS = 10
 rng = random.Random(42)
 shuffled = all_tasks.copy()
@@ -106,7 +97,7 @@ print(f"Loaded model: {MODEL_PATH}")
 if USE_WANDB:
     wandb.init(
         project="metaworld-rl2-evaluation",
-        name=f"eval_{TASK_NAME}_{dist_label}_{mode_label}",
+        name=f"eval_domain_randomisation_{dist_label}_{mode_label}",
         config={
             "render":             RENDER,
             "in_distribution":    IN_DISTRIBUTION,
@@ -114,6 +105,7 @@ if USE_WANDB:
             "episodes_per_task":  EPISODES_PER_TASK if RENDER else None,
             "eval_episodes":      None               if RENDER else EVAL_EPISODES,
             "horizon":            HORIZON,
+            "num_envs":           None               if RENDER else NUM_ENVS,
             "model_path":         MODEL_PATH,
             "task_name":          TASK_NAME,
         }
@@ -176,6 +168,8 @@ try:
             )})
 
     else:
+        print(f"Evaluating {dist_label} tasks (batched, {NUM_ENVS} envs x {EVAL_EPISODES} episodes)")
+
         task_specs = [
             TaskSpec(env_ctor=env_cls, kwargs={}, task=t, weight=1.0)
             for t in train_tasks
@@ -183,35 +177,34 @@ try:
         task_factory = TaskFactory(task_specs=task_specs, num_envs=1)
 
         results = evaluate_batched(
-            policy_network, network_input_creator,
+            policy_network, network_input_creator, env_cls,
+            n_envs=NUM_ENVS,
             eval_episodes=EVAL_EPISODES,
             horizon=HORIZON,
             evaluate_inside_distribution=IN_DISTRIBUTION,
             train_tasks=train_tasks,
             test_tasks=test_tasks,
-            env_cls=env_cls,
-            task_factory=task_factory,
             device=device,
         )
 
         if USE_WANDB:
             for ep, (r, s, steps) in enumerate(zip(
-                results["episode_rewards"],
+                results["episode_mean_rewards"],
                 results["episode_success_pcts"],
                 results["episode_steps"],
             )):
                 wandb.log({
-                    "episode_reward":             r,
+                    "episode_mean_reward":        r,
                     "episode_success_percentage": s,
                     "episode_steps":              steps,
                 }, step=ep)
 
-            wandb.summary["overall_mean_reward"]  = results["mean_reward"]
-            wandb.summary["overall_std_reward"]   = results["std_reward"]
-            wandb.summary["min_reward"]           = float(np.min(results["episode_rewards"]))
-            wandb.summary["max_reward"]           = float(np.max(results["episode_rewards"]))
-            wandb.summary["mean_steps"]           = float(np.mean(results["episode_steps"]))
-            wandb.summary["success_rate"]         = results["success_rate"]
+            wandb.summary["episode/Mean Rewards"]                  = results["mean_reward"]
+            wandb.summary["episode/Std Rewards"]                   = results["std_reward"]
+            wandb.summary["episode/Min Rewards"]                   = float(np.min(results["episode_mean_rewards"]))
+            wandb.summary["episode/Max Rewards"]                   = float(np.max(results["episode_mean_rewards"]))
+            wandb.summary["episode/Mean_steps"]                    = float(np.mean(results["episode_steps"]))
+            wandb.summary["episode/percentage_of_successful_envs"] = results["success_rate"]
 
     if USE_WANDB:
         print(f"\n✓ W&B run: {wandb.run.url}")

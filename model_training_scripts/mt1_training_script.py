@@ -25,10 +25,8 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 ##           ENV CREATION            ##
 #######################################
 
-# Use MT1 for domain randomization with multiple task variations
-mt1 = metaworld.MT1('pick-place-v3')  
+mt1 = metaworld.MT1('pick-place-v3', seed=42)  
 
-# Get the task and environment class
 task_name = 'pick-place-v3'
 env_cls = mt1.train_classes[task_name]
 all_tasks = [task for task in mt1.train_tasks]
@@ -40,20 +38,18 @@ print(f"Total task variations available: {len(all_tasks)}")
 ##        TRAIN / TEST SPLIT         ##
 #######################################
 
-NUM_TEST_TASKS = 10  # Hold out at least 10 tasks for testing
+NUM_TEST_TASKS = 10
 
-# Shuffle once with a fixed seed for reproducibility
 rng = random.Random(42)
 shuffled_tasks = all_tasks.copy()
 rng.shuffle(shuffled_tasks)
 
-test_tasks  = shuffled_tasks[:NUM_TEST_TASKS]   # Never seen during training
-train_tasks = shuffled_tasks[NUM_TEST_TASKS:]   # Used only for training
+test_tasks  = shuffled_tasks[:NUM_TEST_TASKS]
+train_tasks = shuffled_tasks[NUM_TEST_TASKS:]
 
 print(f"Train task variations : {len(train_tasks)}")
 print(f"Test  task variations : {len(test_tasks)}  (held out)")
 
-# Sanity check – make sure there is zero overlap
 assert set(map(id, train_tasks)).isdisjoint(set(map(id, test_tasks))), \
     "Overlap detected between train and test tasks!"
 
@@ -64,7 +60,6 @@ assert set(map(id, train_tasks)).isdisjoint(set(map(id, test_tasks))), \
 n_envs = 60
 
 def make_env():
-    """Factory function: samples only from TRAIN tasks."""
     env = env_cls()
     task = rng.choice(train_tasks)
     env.set_task(task)
@@ -114,7 +109,6 @@ mini_batch_size = 20
 
 meta_inputs_dims = out_features + 2
 
-# Create encoders for policy and value networks
 policy_encoder = nn.Sequential(
     nn.Linear(in_features, 256), 
     nn.ReLU(),
@@ -129,7 +123,6 @@ value_net_encoder = nn.Sequential(
     nn.ReLU()
     ) 
 
-# Create GRU module for policy
 policy_gru = nn.GRU(
     input_size= 256,
     hidden_size=hidden_size,
@@ -137,7 +130,6 @@ policy_gru = nn.GRU(
     batch_first=True
 )
 
-# Create GRU-based policy network
 policy_network = EncoderGRUPolicyNetwork(
     action_space=act_space,
     gru_net=policy_gru,
@@ -147,7 +139,6 @@ policy_network = EncoderGRUPolicyNetwork(
 )
 print("GRU Policy Network initialized")
 
-# Create GRU module for value network
 value_gru = nn.GRU(
     input_size= 256,
     hidden_size=hidden_size,
@@ -155,7 +146,6 @@ value_gru = nn.GRU(
     batch_first=True
 )
 
-# Create GRU-based value network
 value_network = EncoderGRUValueNetwork(
     gru_net=value_gru,
     encoder=value_net_encoder,
@@ -267,7 +257,6 @@ print("\n=== Starting Evaluation (held-out test tasks) ===")
 policy_network.eval()
 
 eval_episodes_per_task = 3
-# Evaluate on ALL held-out test tasks (at minimum NUM_TEST_TASKS = 10)
 num_tasks_to_eval = len(test_tasks)
 
 all_rewards   = []
@@ -277,7 +266,7 @@ for task_idx, task in enumerate(test_tasks):
     print(f"\nEvaluating on test task {task_idx + 1}/{num_tasks_to_eval}")
 
     render_env = env_cls(render_mode="human")
-    render_env.set_task(task)   # <-- always a held-out task
+    render_env.set_task(task)
 
     task_rewards   = []
     task_successes = []

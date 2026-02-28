@@ -61,7 +61,7 @@ value_optimizer_args = {
 num_epochs = 10
 mini_batch_size = 10
 
-n_envs = 50
+n_envs = 40
 
 # Evaluation Params
 eval_trials = 3

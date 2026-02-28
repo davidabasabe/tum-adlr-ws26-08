@@ -35,38 +35,38 @@ val_num_layers = 2
 
 # RL² hyperparameters
 gamma = 0.995
-gae_lambda = 0.95 # According to Octavio Pappalardo's implementation
+gae_lambda = 0.95 
 horizon = 500  # MetaWorld episodes are typically 500 steps
 iterations = 400
 clip_epsilon = 0.2
 entropy_coeff = 0.005
 gradient_max_norm = 0.5
-trials = 6000  # Number of different tasks to sample (Octavio's does 5000 for ML10)
-episodes_per_trial = 10  # Episodes per task (adaptation opportunity) -> Octavio's does practically 9 eps
+trials = 40 
+episodes_per_trial = 10  # Episodes per trial
 tbptt_chunk_size = 750
 
 # Optimizer arguments
 policy_optimizer_args = {
-    "lr": 5e-4, # Octavio
+    "lr": 5e-4, 
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
 value_optimizer_args = {
-    "lr": 5e-4, # Octavio
+    "lr": 5e-4, 
     "weight_decay": 0.0,
     "betas": (0.9, 0.999)
 }
 
 num_epochs = 10
-mini_batch_size = 25
+mini_batch_size = 10
 
-n_envs = 2  # Parallel environments per task
+n_envs = 40  # Parallel environments per trial
 
 # Evaluation Params
 eval_trials = 3
 eval_episodes_per_trial = 5
-evaluate_inside_distribution = True  # Set to False to test on held-out test tasks
+evaluate_inside_distribution = False  # Set to False to test on held-out test tasks
 
 ####################################################
 ##           ENV DISTRIBUTION CREATION            ##
@@ -106,9 +106,6 @@ task_factory = TaskFactory(
 
 # Sample one task to get observation/action space
 envs = task_factory.sample()
-
-#obs_space = envs.observation_space
-#act_space = envs.action_space
 
 obs_space = envs.single_observation_space
 act_space = envs.single_action_space
@@ -163,11 +160,11 @@ print("GRU Value Network initialized")
 ##         W&B CONFIGURATION         ##
 #######################################
 
-use_wandb = False
+use_wandb = True
 if use_wandb:
     wandb.init(
         project="metaworld-rl2",
-        name=f"rl2-{task_name}_last_mc_try?",
+        name=f"rl2-{task_name}_ml1_no_encoder",
         config={
             # Training hyperparameters
             "gamma": gamma,
