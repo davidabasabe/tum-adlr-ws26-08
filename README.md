@@ -6,6 +6,25 @@ Project repository for Project ID 8 in the ADLR course, created by Simon Pietsch
 
 Training robotic Reinforcement Learning (RL) policies in simulation offers significant advantages in parallelization, cost-efficiency, and safety. However, the Sim2Real gap — the discrepancy between simulated dynamics and physical reality — often leads to severe performance degradation upon deployment. In this work, we approach this problem through Meta-RL using the RL² framework. By maintaining a recurrent internal state that integrates transition history—including observations, actions, and rewards—the agent performs implicit system identification to adapt its strategy online within a single trial. This approach allows the policy to remain flexible to environmental shifts without requiring manual parameter tuning or explicit modeling of the physical discrepancies.
 
+## Results
+
+We evaluated our RL² implementation on the Meta-World ML1 benchmark, comparing vanilla RL², an encoder-augmented RL² architecture, and a non-recurrent PPO policy trained using domain randomisation.
+
+Our main findings were:
+
+Generalisation: The vanilla RL² policy achieved similar performance on familiar and previously unseen task instances, with a success-rate difference of approximately 2%.
+
+Encoder augmentation: Introducing an expansion-based MLP encoder improved the evaluation success rate on unseen tasks by approximately 23% compared to vanilla RL².
+![Training results](docs/figures/rl2_ml1_eval_successes_ood_batched_comparison_of_encoder_vs_no_encoder.png)
+
+Comparison with domain randomisation: While the non-recurrent PPO baseline initially showed higher sample efficiency, both RL² variants eventually surpassed it. Vanilla RL² achieved approximately 40% higher success rates on unseen tasks, while the encoder-augmented variant reached success rates close to 100%.
+![Training results](docs/figures/rl2_ml_vs_domain_rando_training_mean_rewards.png)
+
+
+We also conducted multiple training runs to assess the reproducibility of the encoder-augmented architecture's performance.
+
+For a detailed analysis, including training curves, evaluation results, and comparisons between architectures, see our project report.
+
 ## Getting Started
 
 To run the code in this repository, the following requirements must be met:
